@@ -40,11 +40,13 @@ func _ready() -> void:
 		for k: String in seen[0]:
 			var off: Array = [0.0, 0]; var sum := 0.0
 			for a: Array in seen[r][k][7]: # the same moment of the run, bone by bone
-				var near: Array = seen[0][k][7][0]
-				for b: Array in seen[0][k][7]: if absf(b[0] - a[0]) < absf(near[0] - a[0]): near = b
-				if absf(near[0] - a[0]) > 0.012: continue
-				off[1] += 1; var worst := 0.0
-				for i in a[1].size(): worst = maxf(worst, rad_to_deg((a[1][i] as Quaternion).angle_to(near[1][i])))
+				var near: Array = []; var next: Array = [] # the pictures just before and just after that moment, the swing in between worked out
+				for b: Array in seen[0][k][7]:
+					if b[0] <= a[0] and (near.is_empty() or b[0] > near[0]): near = b
+					if b[0] >= a[0] and (next.is_empty() or b[0] < next[0]): next = b
+				if near.is_empty() or next.is_empty() or next[0] - near[0] > 0.03: continue
+				off[1] += 1; var worst := 0.0; var u: float = clampf((a[0] - near[0]) / maxf(next[0] - near[0], 0.0001), 0.0, 1.0)
+				for i in a[1].size(): worst = maxf(worst, rad_to_deg((a[1][i] as Quaternion).angle_to((near[1][i] as Quaternion).slerp(next[1][i], u))))
 				sum += worst
 			var mean: float = sum / maxf(off[1], 1.0)
 			check("runs the same after %s: %s" % [["", "standing still", "a throw", "nothing again"][r], k], off[1] > 20 and mean < 9.0, "bones off by %.1f degrees over %d pictures" % [mean, off[1]])
