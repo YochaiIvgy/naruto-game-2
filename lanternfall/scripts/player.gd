@@ -311,7 +311,7 @@ func _jump(power := JUMP) -> void:
 		fx.ring(global_position + Vector3.UP * 0.05, 1.5, 0.35, Color(1, 0.78, 0.4, 0.9))
 		if sound.music_on: sound.play("chime", 1.0 + flow * 0.12, -14.0)
 		cam.kick(0.35)
-	rig.jump_style = [0, 1, 2].pick_random() if h.length() > 9.0 else 0
+	rig.jump_style = [0, 1].pick_random() if h.length() > 9.0 else 0
 	_buffer = 0.0; _coyote = 0.0
 	velocity = Vector3(h.x, power + h.length() * 0.10, h.z)
 	_peak = global_position.y
@@ -886,7 +886,21 @@ func _go_on() -> void:
 	_through = true; lit = true
 
 
+var _zip_from := Vector3.ZERO
+
+## Every leg of a zigzag has its own lean: to the right when it goes off to the right of the way to the goal, to the left
+## when it goes left, and the sharper the angle the more. A straight zip leans the way he turns for it.
+func _lean_into(leg: Vector3) -> void:
+	var way: Vector3 = (_perch[0] - _zip_from) * Vector3(1, 0, 1)
+	var flat := leg * Vector3(1, 0, 1)
+	if flat.length() < 1.0 or way.length() < 1.0: rig.zip = 0.0; return
+	var angle := -way.signed_angle_to(flat, Vector3.UP)
+	if absf(angle) < 0.05: angle = -Vector3(-sin(facing), 0, -cos(facing)).signed_angle_to(flat, Vector3.UP) * 0.6
+	rig.zip = clampf(rad_to_deg(angle) / 32.0, -1.0, 1.0)
+
+
 func _start_hop(through: bool) -> void:
+	_zip_from = global_position
 	var air := state in [S.AIR, S.DASH]
 	_hop_buf = 0.0
 	if not through: _launch_buf = 0.0
@@ -908,6 +922,7 @@ func _start_hop(through: bool) -> void:
 	else:
 		_route = _weave(global_position, _perch[0], air, Vector3(h.x, velocity.y, h.z), state in [S.GROUND, S.ROLL, S.WATER])
 	if _route: _via = _route.pop_front(); _arc = 0.0
+	if through and not air: rig.load_up = 0.0
 	if through: sound.play("snap", 0.95 + 0.05 * mini(chain, 5), -9.0)
 	else:
 		sound.play("snap", 0.95 + 0.05 * mini(chain, 5))
@@ -1245,6 +1260,7 @@ func _dive_to(b: Vector3) -> void:
 	velocity = (b - a) / _path_len
 	rig.hop_len = _path_len
 	rig.hop_tilt = (b - a).normalized().y * 50.0
+	_lean_into(b - a)
 
 
 ## Measures the curve, so distance along it can follow the clock.
@@ -1301,6 +1317,7 @@ func _fly(air: bool) -> void:
 	velocity = h
 	rig.hop_len = _path_len
 	rig.hop_tilt = clampf((b - a).normalized().y * 50.0, -50.0, 30.0)
+	_lean_into(b - a)
 
 
 ## Feet on the surface: one hard push and he is off to the marked spot.
@@ -1441,7 +1458,8 @@ func _leap() -> void:
 	_wall_cd = 0.25
 	_since_land = 0.0
 	_leaps += 1
-	rig.leap_style = 0 if _leaps % 4 != 0 else 2 # mostly stretched out low, now and then a corkscrew
+	rig.leap_style = 0 # no twisting or flipping on the way
+	rig.load_up = big
 	sound.play("leap", 0.95 + 0.04 * k - 0.25 * big, 2.0 * big)
 	if k > 0 and sound.music_on: sound.play("chime", [1.0, 1.122, 1.335, 1.498, 1.682, 2.0][k], -11.0)
 	cam.kick(maxf(0.8 if k == 0 else 0.25, 0.9 * big)) # the first one is a burst, after that it flows
@@ -1548,6 +1566,51 @@ func _on_step(_side: int) -> void:
 
 
 # ------------------------------------------------------------ drawing
+var _lag := 0.0       # how far his body still is behind the way he is facing. Only for show.
+var _step := -1.0
+var _step_from := 0.0
+var _step_by := 0.0
+var _step_wait := 0.0
+var _step_two := false
+
+## Waiting on a spot he follows the camera like a person: eyes and head first, then the shoulders, and when that is
+## not enough he steps round on his feet. Everywhere else the body goes where he is going.
+func _turn_body(want: float, dt: float) -> void:
+	var crouched: bool = state == S.PERCH and _perch[1] != World.P.TRUNK and _t > 0.10 and not _through
+	if crouched:
+		var body := _step_from
+		if _step_wait < 0.0: body = facing + _lag; _step_from = body; _step_wait = 0.0
+		var rest := wrapf(want - body, -PI, PI)
+		if _step >= 0.0:
+			_step_by += wrapf(want - _step_from - _step_by, -PI, PI) # he goes on to wherever the camera is by now
+			_step += dt / lerpf(0.26, 0.44, clampf(absf(_step_by) / PI, 0.0, 1.0))
+			body = _step_from + _step_by * smoothstep(0.0, 1.0, _step)
+			if _step > 0.5 and not _step_two: _step_two = true; sound.play("step", randf_range(1.1, 1.3), -13.0)
+			if _step >= 1.0: _step = -1.0; _step_from = body; _step_wait = 0.0
+		else:
+			_step_wait = _step_wait + dt if absf(rest) > 0.30 else 0.0
+			if absf(rest) > 0.95 or _step_wait > 1.1:
+				_step = 0.0; _step_two = false; _step_from = body; _step_by = rest
+				sound.play("step", randf_range(1.0, 1.2), -12.0)
+		_lag = wrapf(body - facing, -PI, PI)
+		rig.step_dir = signf(_step_by)
+	else:
+		_step = -1.0; _step_wait = -1.0
+		_lag *= exp(-dt * 24.0)
+	rig.step_u = _step
+	var rise := Vector2.ZERO
+	if state in [S.GROUND, S.ROLL] and is_on_floor() and get_floor_normal().y > 0.5:
+		var n := get_floor_normal(); var a := facing + _lag
+		rise = Vector2(-n.dot(Vector3(cos(a), 0, -sin(a))), -n.dot(Vector3(-sin(a), 0, -cos(a)))) / n.y
+	rig.slope = rig.slope.lerp(rise.limit_length(0.8), 1.0 - exp(-dt * 9.0))
+	var to := Vector2(rad_to_deg(wrapf(cam.yaw - facing - _lag, -PI, PI)), rad_to_deg(cam.pitch + 0.16))
+	if target and target[0].distance_to(shown) > 2.0: # the spot he would go to next
+		var d: Vector3 = target[0] - shown - Vector3.UP * 1.3
+		to = Vector2(rad_to_deg(wrapf(atan2(-d.x, -d.z) - facing - _lag, -PI, PI)), rad_to_deg(atan2(d.y, Vector2(d.x, d.z).length())))
+	if absf(to.x) > 115.0: to = Vector2.ZERO # behind him: he does not twist his neck off
+	rig.look = Vector2(clampf(to.x, -72.0, 72.0), clampf(to.y, -30.0, 38.0))
+
+
 func _process(dt: float) -> void:
 	shown = _prev.lerp(global_position, Engine.get_physics_interpolation_fraction())
 	var sp := h.length()
@@ -1568,13 +1631,16 @@ func _process(dt: float) -> void:
 	_turn = lerpf(_turn, clampf(tr, -4.0, 4.0), 1.0 - exp(-dt * 9.0))
 	_accel = lerpf(_accel, clampf((sp - _last_h.length()) / maxf(dt, 0.001), -40.0, 40.0), 1.0 - exp(-dt * 8.0))
 	_last_h = h
+	_turn_body(want, dt)
 	rig.global_position = shown
-	rig.rotation = Vector3(0, facing, 0)
+	rig.rotation = Vector3(0, facing + _lag, 0)
 	rig.speed = sp if state != S.CLIMB else velocity.y + 5.0
 	rig.vy = velocity.y
 	rig.turn = _turn
 	rig.accel = _accel
 	rig.world_vel = velocity if state != S.VAULT else _after
+	if state == S.HOP and _arc > 0.0: # the end of an arc: he points where he is really heading, and tucks right before he lands
+		rig.hop_len = minf(rig.hop_len, 0.26); rig.hop_tilt = clampf(velocity.normalized().y * 40.0, -40.0, 30.0)
 	match state:
 		S.GROUND:
 			if _skid > 0.0: rig.set_state("skid", 0.06)

@@ -27,9 +27,20 @@ var _aliases := {}
 var _clips: AnimationPlayer
 var _last_clip := ""
 var _tip := Quaternion.IDENTITY
+var _out := 0.0
+var _bank := 0.0
+var _zip := 0.0
+var _air_t := 0.1
+var _v0 := 15.0                # how fast he went up when this flight began
+var _held_for := 1.0           # 0 = the tree jump: leaning into it, arms back, one long stride. 1 = the open jump
+var _open := 1.0
+var _was_state := ""
+const IN_AIR := ["jump", "fall", "leap", "dive", "flip", "vault"]
 var _model: Node3D
 const Loose := preload("res://scripts/loose.gd")
 var loose: Loose
+const Vary := preload("res://scripts/vary.gd")
+var vary: Vary
 
 
 const MAP := {
@@ -120,6 +131,7 @@ func _build() -> void:
 	extra = imported
 	_gear()
 	loose = Loose.new(skel, _bone("Head"), _bone("neck"), _bone("Hips"))
+	vary = Vary.new(self)
 
 
 func _gear() -> void:
@@ -138,19 +150,29 @@ func _gear() -> void:
 		_strands.append({"joint": "chest", "at": Vector3(d[0], 0.07, 0.115), "p": pts, "o": pts.duplicate(), "len": 0.085, "w": d[2], "col": red, "loose": d[3], "fresh": true})
 
 
+func land(strength: float) -> void:
+	super.land(strength)
+	vary.landed(strength)
+
+
 func animate(dt: float) -> void:
 	loose.begin()
-	_animate_body(dt)
+	vary.undo()
+	if not _animate_body(dt):
+		_was_state = state
+		vary.source(dt, state + ":", 0.0 if vary.playing in ["", state + ":"] or not _clips else 0.12, false)
+		vary.pose(dt, false)
 	loose.step(dt)
 
 
-func _animate_body(dt: float) -> void:
+## True when one of his own clips is playing, which gets its differences right there.
+func _animate_body(dt: float) -> bool:
 	super.animate(dt)
 	if _clips:
 		var clip := _motion()
 		if clip != "" and _clips.has_animation("movement/" + clip):
 			_play_motion(clip, dt)
-			return
+			return true
 		if _last_clip != "":
 			_clips.stop()
 			skel.reset_bone_poses()
@@ -184,6 +206,7 @@ func _animate_body(dt: float) -> void:
 	else:
 		var p := pivot.position * 100.0
 		skel.set_bone_pose_position(_hips, Vector3(-p.x, p.y, -p.z + 2.225))
+	return false
 
 
 func _prepare_clips() -> void:
@@ -225,50 +248,134 @@ func _prepare_clips() -> void:
 	_clips.add_animation_library("movement", library)
 
 
+## Every move is made of his own clips. The falling clip (jmp1) is a full spin, so it is never used:
+## going up and coming down are both the jump, held at the moment that fits the arc.
 func _motion() -> String:
 	match state:
 		"climb", "wallrun": return "run1" # the normal run, leaned onto the wall
 		"idle", "move":
 			if _land > 0.0 and speed < 3.0: return "lan0"
 			return "run1" if state == "move" else "nut0"
-		"jump": return "jmp0" if state_t < 0.65 else "jmp1"
-		"fall": return "jmp1"
+		"skid": return "nut0"
+		"jump", "fall", "leap", "dive", "flip", "vault": return "jmp0"
+		"hop", "swoop": return "dsh0l" if state_t < hop_len * 0.74 else "lan0"
+		"perch", "trunk": return "lan0" if state_t < 0.24 else "nut0"
+		"kick", "cling": return "lan0"
 		"dash": return "dsh0s" if state_t <= 0.075 else "dsh0l"
 	return ""
 
 
+## The moment of the clip to show, or -1 to let it run by itself.
+func _moment(dt: float) -> float:
+	match state:
+		"jump", "fall", "leap", "dive", "flip", "vault":
+			var to := lerpf(0.31, 0.18, clampf(vy / 15.0, 0.0, 1.0)) if vy > 0.0 else lerpf(0.31, 0.37, clampf(-vy / 24.0, 0.0, 1.0)) # later on his hands come up in front of his face
+			_air_t += clampf((to + sin(idle_t * 2.3) * 0.018 - _air_t) * 9.0, -1.2, 1.9) * dt
+			return _air_t
+		"hop", "swoop": return 0.235 - _zip * 0.10 + sin(state_t * 9.0) * 0.008 if state_t < hop_len * 0.74 else 0.30
+		"perch", "trunk": if state_t < 0.24: return 0.15 + state_t * 0.95
+		"kick": return 0.13
+		"cling": return 0.20 + sin(idle_t * 2.0) * 0.012
+	return -1.0
+
+
+## Every angle of an arc has its own look. A tapped E is the run carried through the air: pushes off in full stride, gathers
+## the legs over the top, reaches ahead coming down. The longer E was held the more it opens up into the jump, and coming
+## down fast he always dives with his arms back.
+func _fly_pose(dt: float, fresh: bool) -> void:
+	if state == "leap": _held_for = clampf(load_up, 0.0, 1.0)
+	elif state in ["jump", "flip", "vault"] or fresh: _held_for = 1.0
+	if fresh or _was_state != "leap" and state == "leap": _v0 = maxf(vy, 12.0)
+	var to := _held_for * (1.0 - 0.8 * smoothstep(9.0, 30.0, -vy))
+	_open = to if fresh else lerpf(_open, to, 1.0 - exp(-dt * 9.0))
+	if _open > 0.985: return
+	var bones: Array[int] = vary._bones
+	var jump: Array[Quaternion] = []
+	for b in bones: jump.append(skel.get_bone_pose_rotation(b))
+	var hips := skel.get_bone_pose_position(_hips)
+	var u := smoothstep(0.0, 1.0, clampf((_v0 - vy) / (2.0 * _v0), 0.0, 1.0))
+	_clips.play("movement/run1", 0.0); _clips.seek(0.004 + 0.205 * u, true)
+	for i in bones.size(): skel.set_bone_pose_rotation(bones[i], skel.get_bone_pose_rotation(bones[i]).slerp(jump[i], _open))
+	skel.set_bone_pose_position(_hips, skel.get_bone_pose_position(_hips).lerp(hips, _open))
+	_clips.play("movement/jmp0", 0.0)
+
+
+## How long one move melts into the next. Only the picture: the controls never wait for it.
+func _melt(was: String, clip: String) -> float:
+	var from := was.get_slice(":", 0)
+	if from == "" or from == state and was.get_slice(":", 1) == clip: return 0.0
+	match state:
+		"idle": return 0.07 if clip == "lan0" else (0.34 if from in ["move", "skid"] else 0.22)
+		"skid": return 0.14
+		"move": return 0.16 if from in ["idle", "perch"] else 0.12
+		"jump", "leap", "flip": return 0.12
+		"kick": return 0.035
+		"dash": return 0.04
+		"hop", "swoop": return 0.07
+		"perch", "trunk": return 0.07 if clip == "lan0" else 0.24
+	return 0.13
+
+
 func _play_motion(clip: String, dt: float) -> void:
+	var fresh: bool = state in IN_AIR and _was_state not in IN_AIR
+	if fresh: _air_t = 0.07
+	elif state == "flip" and _was_state != "flip": _air_t = 0.09
 	if clip != _last_clip:
 		if _last_clip == "": skel.reset_bone_poses()
-		_clips.play("movement/" + clip, 0.0 if _last_clip == "" else (0.018 if state == "dash" else 0.08))
+		_clips.play("movement/" + clip, 0.0)
 		_last_clip = clip
 	var rate := 1.0
 	if clip == "dsh0s": rate = _clips.current_animation_length / 0.075
 	if clip == "dsh0l": rate = _clips.current_animation_length / 0.115
 	if clip == "run1": rate = clampf(speed / 8.0, 0.55, 1.6)
 	if clip == "lan0": rate = 0.43 / lerpf(0.16, 0.42, impact)
-	_clips.advance(dt * rate)
+	_zip = lerpf(_zip, zip, 1.0 - exp(-dt * 22.0))
+	var at := _moment(dt)
+	if at >= 0.0: _clips.seek(clampf(at, 0.001, _clips.current_animation_length - 0.001), true)
+	else: _clips.advance(dt * rate)
+	if clip == "jmp0": _fly_pose(dt, fresh)
+	_was_state = state
+	vary.source(dt, state + ":" + clip, _melt(vary.playing, clip), true)
 	# Removing Storm root travel also removes crouch height. Restore sole contact.
 	var lift := 0.0
-	if clip in ["nut0", "run1", "lan0"]:
+	if state in ["idle", "move", "skid", "perch"]:
 		lift = INF
 		for side_name: String in ["l", "r"]:
 			var prefix := code + "00t0 " + side_name
 			lift = minf(lift, skel.get_bone_global_pose(skel.find_bone(prefix + " toe0")).origin.y - 0.04)
 			lift = minf(lift, skel.get_bone_global_pose(skel.find_bone(prefix + " foot")).origin.y - 0.105)
 		if clip == "run1": lift = minf(lift, 0.13)
+	vary.pose(dt, true)
 	_lean(dt, -lift)
 
 
 ## Tips the whole body onto the wall, so the run itself stays the same one.
 func _lean(dt: float, up: float) -> void:
 	var goal := Quaternion.IDENTITY
-	if state == "wallrun": goal = Quaternion(Vector3.BACK, deg_to_rad(34.0 * side))
-	elif state == "climb": goal = Quaternion(Vector3.RIGHT, deg_to_rad(62.0))
-	_tip = _tip.slerp(goal, 1.0 - exp(-dt * 20.0))
+	var out := 0.0 # moves him along his own upright, so the soles rest on whatever he stands on
+	match state:
+		"wallrun": goal = Quaternion(Vector3.BACK, deg_to_rad(34.0 * side))
+		"climb": goal = Quaternion(Vector3.RIGHT, deg_to_rad(62.0))
+		"cling": goal = Quaternion(Vector3.RIGHT, deg_to_rad(66.0)); out = 0.30
+		"trunk": goal = Quaternion(Vector3.BACK, deg_to_rad(56.0 * side)); out = 0.39
+		"kick":
+			goal = Quaternion.from_euler(Vector3(deg_to_rad(-34.0 * maxf(kick_lean.y, 0.0)), 0, deg_to_rad(58.0 * side * kick_lean.x)))
+			out = 0.40 * absf(kick_lean.x)
+		"leap", "dive", "fall", "jump":
+			var path := rad_to_deg(atan2(vy, maxf(Vector2(world_vel.x, world_vel.z).length(), 6.0)))
+			var open := clampf(-15.0 - vy * 0.45, -30.0, -8.0) if state in ["leap", "dive"] else 0.0
+			goal = Quaternion(Vector3.RIGHT, deg_to_rad(lerpf(clampf(path * 0.55, -30.0, 26.0), open, _open))) # along the curve: up, over, down
+		"hop", "swoop": goal = Quaternion(Vector3.BACK, deg_to_rad(-15.0 * _zip)) * Quaternion(Vector3.RIGHT, deg_to_rad(clampf(hop_tilt * 0.8, -38.0, 38.0))); out = 0.30
+	var f := 1.0 - exp(-dt * 20.0)
+	_tip = _tip.slerp(goal, f)
+	_out = lerpf(_out, out, f)
+	# leans into a turn, with his feet staying where they are
+	var bank := clampf(turn * 0.085, -0.26, 0.26) * clampf((speed - 3.0) / 6.0, 0.0, 1.0) if state == "move" else 0.0
+	_bank = lerpf(_bank, bank, 1.0 - exp(-dt * 7.0))
+	var into := Quaternion(Vector3.BACK, _bank)
 	var hip := Vector3.UP * HIP_Y
-	_model.quaternion = _tip * Quaternion(Vector3.UP, PI)
-	_model.position = hip + _tip * (Vector3(0, up, -0.034) - hip) + Vector3(0, 0, 0.24) * _tip.x
+	_model.quaternion = into * _tip * Quaternion(Vector3.UP, PI)
+	_model.position = into * (hip + _tip * (Vector3(0, up + _out, -0.034) - hip) + Vector3(0, 0, 0.24) * maxf(_tip.x, 0.0) * float(state in ["climb", "cling"]))
 
 
 func socket(key: String) -> Vector3:

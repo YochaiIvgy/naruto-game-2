@@ -1,0 +1,414 @@
+extends RefCounted
+## Natural differences on top of whatever move is playing, so no two jumps, landings or strides look the same.
+## Only changes how he looks. Nothing here is read by the movement.
+##
+## A flavour is a small change of posture in degrees. b = whole body, c = chest, h = head: (back, turn left, tip left).
+## aR aL = arms: (forward, outward, more elbow). lR lL = legs: (forward, outward, more knee). m = shift of the hips in metres.
+## Every flavour is also used mirrored and in different strengths, and never twice in a row.
+## In the air: arms and legs only. The body never turns or rolls.
+const AIR := [
+	{"aR": Vector3(34, 10, 6), "aL": Vector3(-10, 12, 8), "lR": Vector3(9, 0, 8)},
+	{"lR": Vector3(14, 3, 20), "lL": Vector3(14, 3, 20), "aR": Vector3(-6, -10, 16), "aL": Vector3(-6, -10, 16), "c": Vector3(-6, 0, 0)},
+	{"aR": Vector3(4, 14, -6), "aL": Vector3(4, 14, -6), "lL": Vector3(-10, 3, -8), "c": Vector3(4, 0, 0)},
+	{"lR": Vector3(16, 0, -14), "lL": Vector3(-14, 0, 6), "aL": Vector3(18, 0, 10), "aR": Vector3(-14, 4, 0)},
+	{"aR": Vector3(-22, -8, 0), "aL": Vector3(-22, -8, 0), "c": Vector3(-7, 0, 0), "h": Vector3(6, 0, 0)},
+	{"lR": Vector3(-8, 4, -10), "lL": Vector3(12, 4, 16), "aR": Vector3(8, 8, 12), "aL": Vector3(-12, -4, 14)}]
+## The tree jump: his run carried through the air. Small things only: a wider arm, a higher knee, a longer back leg.
+const TREE := [
+	{"aR": Vector3(8, 12, 4), "aL": Vector3(-4, 4, 0)},
+	{"aR": Vector3(-8, -5, 0), "aL": Vector3(-8, -5, 0), "h": Vector3(4, 0, 0)},
+	{"lL": Vector3(12, 0, 10), "aL": Vector3(4, 10, 0)},
+	{"lR": Vector3(-10, 0, -8), "c": Vector3(4, 0, 0)},
+	{"aR": Vector3(4, 16, 0), "aL": Vector3(4, 16, 0), "lL": Vector3(-6, 3, 8)},
+	{"c": Vector3(-6, 0, 0), "h": Vector3(7, 0, 0), "lL": Vector3(8, 0, 22), "lR": Vector3(6, 0, 14)}]
+const IDLE := [
+	{"m": Vector3(0.035, -0.008, 0), "b": Vector3(0, 0, 2.5), "c": Vector3(0, 0, -5), "h": Vector3(0, 0, 3)},
+	{"h": Vector3(3, 26, 0), "c": Vector3(0, 7, 0)},
+	{"h": Vector3(14, -10, 4), "c": Vector3(3, 0, 0)},
+	{"h": Vector3(-17, -9, 0), "aR": Vector3(16, 2, 46), "c": Vector3(-3, 0, 0)},
+	{"c": Vector3(7, 0, 0), "h": Vector3(5, 0, 0), "aR": Vector3(-10, 9, -4), "aL": Vector3(-10, 9, -4)},
+	{"c": Vector3(0, -9, 4), "h": Vector3(0, 16, 0), "aR": Vector3(-9, 12, 10)},
+	{"m": Vector3(-0.03, -0.012, 0), "b": Vector3(0, 4, -2), "c": Vector3(-2, 0, 4), "h": Vector3(2, 0, -9)},
+	{"m": Vector3(0.0, -0.03, 0), "c": Vector3(-6, 5, 0), "h": Vector3(8, -5, 0), "aR": Vector3(9, 7, 18), "aL": Vector3(-5, 8, 10)}]
+## In the crouch: shifts of weight, breathing, glances. The arms stay as they are in his own stance.
+const PERCH := [
+	{"m": Vector3(0.035, 0, 0), "b": Vector3(0, 0, 2), "c": Vector3(0, 0, -5), "h": Vector3(0, 0, 3)},
+	{"c": Vector3(-7, 0, 0), "h": Vector3(8, 0, 0)},
+	{"c": Vector3(4, 5, 0), "h": Vector3(-3, 6, 0)},
+	{"m": Vector3(0, -0.045, 0), "c": Vector3(-4, -4, 0), "h": Vector3(6, 0, 0)},
+	{"m": Vector3(-0.025, 0.03, 0), "c": Vector3(5, 0, 0), "h": Vector3(3, 0, -4)}]
+const LAND := [
+	{"m": Vector3(0, -0.10, 0), "c": Vector3(-14, 0, 0), "h": Vector3(8, 0, 0), "aR": Vector3(-20, 20, 0), "aL": Vector3(-20, 20, 0)},
+	{"m": Vector3(0.04, -0.14, 0), "c": Vector3(-12, 10, -6), "h": Vector3(8, 0, 0), "aR": Vector3(10, 32, 10), "aL": Vector3(-30, 14, 0)},
+	{"m": Vector3(0, -0.06, 0), "c": Vector3(-6, 0, 0), "aR": Vector3(0, 46, 0), "aL": Vector3(0, 46, 0)},
+	{"m": Vector3(-0.04, -0.12, 0), "c": Vector3(-10, -14, 5), "h": Vector3(6, 6, 0), "aR": Vector3(36, 10, 22), "aL": Vector3(-20, 30, 0)},
+	{"m": Vector3(0, -0.09, 0), "c": Vector3(-13, 0, 0), "h": Vector3(16, 0, 0), "aL": Vector3(-34, 24, -10), "hand": Vector3.ONE}]
+#             flavours, strength, how fast it settles in, new one after (from, to) seconds, feet stay planted, legs may change, how far he looks round
+const MOVES := {
+	"idle": [IDLE, 1.0, 2.4, Vector2(2.2, 5.0), true, 1.0], "move": [[], 0.0, 3.0, Vector2(1.1, 2.6), true, 0.55], "swim": [[], 0.0, 3.0, Vector2(2, 4), false, 0.4],
+	"jump": [AIR, 1.0, 11.0, Vector2(9, 9), false, 0.4], "fall": [AIR, 0.9, 6.0, Vector2(0.9, 1.7), false, 0.5], "dive": [AIR, 0.4, 5.0, Vector2(1.0, 2.0), false, 0.3],
+	"leap": [AIR, 0.9, 8.0, Vector2(9, 9), false, 0.3], "hop": [[], 0.0, 10.0, Vector2(9, 9), false, 0.0], "swoop": [[], 0.0, 10.0, Vector2(9, 9), false, 0.0],
+	"wallrun": [[], 0.0, 6.0, Vector2(0.7, 1.5), false, 0.5], "climb": [[], 0.0, 5.0, Vector2(0.8, 1.6), false, 0.2], "cling": [PERCH, 0.6, 3.0, Vector2(1.5, 3.0), false, 0.8],
+	"perch": [PERCH, 1.0, 3.6, Vector2(1.3, 3.0), true, 1.0], "trunk": [PERCH, 0.6, 3.6, Vector2(1.3, 3.0), false, 0.8], "skid": [[], 0.0, 9.0, Vector2(9, 9), true, 0.3], "flip": [AIR, 0.9, 11.0, Vector2(9, 9), false, 0.3], "dash": [[], 0.0, 14.0, Vector2(9, 9), false, 0.0]}
+const CLIMBING := ["wallrun", "climb", "cling", "trunk"] # his feet are on something, so the legs are left alone
+const IN_AIR := ["jump", "fall", "leap", "dive", "flip", "vault"]
+const SLOTS := ["b", "c", "h", "aR", "aL", "lR", "lL", "m"]
+const PARTS := {"body": "Hips", "chest": "Spine", "head": "Head", "armR": "RightArm", "foreR": "RightForeArm", "handR": "RightHand", "armL": "LeftArm", "foreL": "LeftForeArm", "handL": "LeftHand",
+	"legR": "RightUpLeg", "shinR": "RightLeg", "footR": "RightFoot", "legL": "LeftUpLeg", "shinL": "LeftLeg", "footL": "LeftFoot"}
+
+var hero: Node3D
+var skel: Skeleton3D
+var off := false                # for comparing
+var fixed := -1                 # for pictures: always this flavour
+var picks := {}                 # for the check: which ones were used
+var _rng := RandomNumberGenerator.new()
+var _id := {}; var _over := {}
+var _to_body: Quaternion       # skeleton space to his own space, not counting his tilt
+var _unit := 1.0
+var _goal := {}; var _mid := {}; var _now := {}
+var _landing := {}
+var _was := ""; var _left := 0.0; var _last := {}
+var _look := Vector2.ZERO; var _slow_look := Vector2.ZERO
+var _time := 0.0
+var _touching := false; var _touch := 0.0; var _touch_left := 0.0; var _touch_at := Vector2.ZERO
+var _saved := []; var _hips_at := Vector3.ZERO
+var _p := {}; var _r := {}; var _e := {}; var _at := {}
+var _tilt := Quaternion.IDENTITY
+# the other foot first: a whole jump and its landing with left and right swapped
+const PAIRS := {"body": "pelvis", "waist": "spine", "chest": "spine1", "neck": "neck", "head": "head", "clavR": "r clavicle", "clavL": "l clavicle"}
+var _twin := false; var _led := false
+var playing := ""               # the move he shows, to notice when it changes
+var _bones: Array[int] = []     # everything but the loose hair and ribbons
+var _old: Array[Quaternion] = []; var _shown: Array[Quaternion] = []
+var _old_hips := Vector3.ZERO; var _shown_hips := Vector3.ZERO
+var _melt := 1.0; var _melt_len := 0.1
+var _brake := 0.0; var _crouch := 0.0; var _narrow := 1.0
+var _feet := {"R": Vector3.INF, "L": Vector3.INF}; var _hop_up := {"R": 0.0, "L": 0.0}
+var _all := {}                  # every part that is swapped -> bone
+var _rest := {}
+
+
+func _init(h: Node3D) -> void:
+	hero = h; skel = h.skel
+	_rng.randomize()
+	for i in skel.get_bone_count(): if h.loose._kind(i) == "": _bones.append(i)
+	for k: String in PARTS:
+		var i: int = h._bone(PARTS[k])
+		if i >= 0: _id[k] = i
+	if h._clips:
+		for k: String in PAIRS:
+			var i := skel.find_bone(h.code + "00t0 " + PAIRS[k])
+			if i >= 0: _all[k] = i
+		for k: String in _id: _all[k] = _id[k]
+		if _all.size() < PARTS.size() + 4: _all = {}
+		for k: String in _all: _rest[k] = skel.get_bone_global_rest(_all[k]).basis.orthonormalized().get_rotation_quaternion()
+	for k: String in _id: # the nearest part above it that moves too
+		var b := skel.get_bone_parent(_id[k])
+		while b >= 0 and _id.find_key(b) == null: b = skel.get_bone_parent(b)
+		_over[k] = _id.find_key(b) if b >= 0 else ""
+	var t := Transform3D.IDENTITY
+	var n: Node = skel
+	while n != h._model: t = n.transform * t; n = n.get_parent()
+	_to_body = Quaternion(Vector3.UP, PI) * t.basis.orthonormalized().get_rotation_quaternion()
+	_unit = t.basis.get_scale().y * h._model.scale.y
+	for s: String in SLOTS: _goal[s] = Vector3.ZERO; _mid[s] = Vector3.ZERO; _now[s] = Vector3.ZERO
+
+
+func ready() -> bool:
+	return _id.size() == PARTS.size() and _over["armR"] != "" and _over["legR"] == "body"
+
+
+func _pick(set_of: Array, name: String, mirrored: int = -1) -> Dictionary:
+	var i := _rng.randi() % set_of.size()
+	if i == _last.get(name, -1): i = (i + 1 + _rng.randi() % (set_of.size() - 1)) % set_of.size()
+	if fixed >= 0: i = fixed % set_of.size()
+	_last[name] = i
+	var flip := _rng.randf() < 0.5 if mirrored < 0 else mirrored == 1
+	picks[name] = picks.get(name, []); picks[name].append(i * 2 + int(flip))
+	var much := _rng.randf_range(0.75, 1.15)
+	var out := {}
+	for s: String in set_of[i]:
+		var v: Vector3 = set_of[i][s] * much
+		if s != "hand": v *= Vector3(_rng.randf_range(0.8, 1.2), _rng.randf_range(0.8, 1.2), _rng.randf_range(0.8, 1.2))
+		var to := s
+		if flip:
+			if s in ["b", "c", "h"]: v = Vector3(v.x, -v.y, -v.z)
+			elif s == "m": v.x = -v.x
+			elif s.length() == 2: to = s[0] + ("L" if s[1] == "R" else "R")
+		out[to] = v
+	out["flip"] = flip
+	return out
+
+
+## A new landing: a different one each time, and after a real drop sometimes with a hand on the ground.
+func landed(strength: float) -> void:
+	_landing = _pick(LAND if strength > 0.45 and hero.speed < 4.0 else LAND.slice(0, 4), "land")
+
+
+func _choose(dt: float) -> void:
+	var s: String = hero.state
+	_time += dt
+	_left -= dt
+	var move: Array = MOVES.get(s, [])
+	if s != _was:
+		var flying: bool = _was in ["leap", "hop", "swoop"] and s in ["leap", "hop", "swoop"]
+		if not flying: _left = 0.0
+		if s == "wallrun": _touching = _rng.randf() < 0.6; _touch_left = _rng.randf_range(0.12, 0.3); _new_touch()
+		_was = s
+	if move.is_empty():
+		for k: String in SLOTS: _goal[k] = Vector3.ZERO
+	elif _left <= 0.0 and move[0].is_empty():
+		for k: String in SLOTS: _goal[k] = Vector3.ZERO
+	elif _left <= 0.0:
+		_left = _rng.randf_range(move[3].x, move[3].y)
+		var tree: bool = s in ["leap", "fall", "dive"] and hero._open < 0.5
+		var got := _pick(TREE if tree else move[0], "tree" if tree else s, 0 if tree else int(hero.mirror) if s == "perch" else -1)
+		for k: String in SLOTS: _goal[k] = got.get(k, Vector3.ZERO) * float(move[1])
+	if off:
+		for k: String in SLOTS: _goal[k] = Vector3.ZERO
+	var rate: float = (move[2] if move else 9.0) * 1.8
+	var f := 1.0 - exp(-dt * rate)
+	for k: String in SLOTS:
+		_mid[k] = _mid[k].lerp(_goal[k], f)
+		_now[k] = _now[k].lerp(_mid[k], f)
+	# the head follows first, the shoulders after it
+	var far: float = move[5] if move and not off else 0.0
+	var want: Vector2 = hero.look * far
+	_look = _look.lerp(want, 1.0 - exp(-dt * 11.0))
+	_slow_look = _slow_look.lerp(want, 1.0 - exp(-dt * 4.5))
+	# a hand on the wall: sometimes the whole way, sometimes just a brush, sometimes not at all
+	_touch_left -= dt
+	if s == "wallrun" and _touch_left <= 0.0:
+		_touching = not _touching if _rng.randf() < 0.75 else _touching
+		_touch_left = _rng.randf_range(0.25, 0.9); _new_touch()
+	_touch = lerpf(_touch, 1.0 if s == "wallrun" and _touching and not off else 0.0, 1.0 - exp(-dt * 13.0))
+
+
+func _new_touch() -> void:
+	if _touch < 0.15: _touch_at = Vector2(_rng.randf_range(0.28, 0.52), _rng.randf_range(-0.34, 0.06))
+
+
+## Puts the bones back as the move itself had them.
+func undo() -> void:
+	if _saved.is_empty(): return
+	for d: Array in _saved: skel.set_bone_pose_rotation(d[0], d[1])
+	skel.set_bone_pose_position(_id["body"], _hips_at)
+	_saved = []
+
+
+func _dir(v: Vector3) -> Vector3:
+	return _to_body.inverse() * (_tilt * v)
+
+
+func _rot(v: Vector3) -> Quaternion:
+	return _to_body.inverse() * (_tilt * Quaternion.from_euler(v * PI / 180.0) * _tilt.inverse()) * _to_body
+
+
+func _place(k: String) -> void:
+	var o: String = _over[k]
+	_e[k] = _e[o] if o != "" else Quaternion.IDENTITY
+	_at[k] = _at[o] + _e[o] * (_p[k] - _p[o]) if o != "" else _p[k]
+
+
+## Upper arm or thigh, then elbow or knee. bend is +1 for elbows (they close forward) and -1 for knees.
+func _limb(top: String, low: String, end: String, side: float, v: Vector3, bend: float) -> void:
+	_place(top)
+	var e: Quaternion = _e[top]
+	var across: Vector3 = e * _dir(Vector3.RIGHT)
+	e = Quaternion(across, deg_to_rad(v.x)) * e
+	var line: Vector3 = (e * (_p[low] - _p[top])).normalized()
+	var axis := line.cross(across * side)
+	if axis.length() > 0.05: e = Quaternion(axis.normalized(), deg_to_rad(v.y) * minf(1.0, axis.length() * 1.4)) * e
+	_e[top] = e
+	_place(low)
+	if absf(v.z) > 0.01: _bend(top, low, end, deg_to_rad(v.z), bend)
+	_place(end)
+
+
+func _bend(top: String, low: String, end: String, more: float, bend: float) -> void:
+	var a: Vector3 = (_e[top] * (_p[low] - _p[top])).normalized()
+	var b: Vector3 = (_e[low] * (_p[end] - _p[low])).normalized()
+	var axis: Vector3 = a.cross(b) + _e[top] * _dir(Vector3.RIGHT) * bend * 0.08
+	var is_now := a.angle_to(b)
+	_e[low] = Quaternion(axis.normalized(), clampf(is_now + more, minf(0.07, is_now), maxf(2.45, is_now)) - is_now) * _e[low]
+
+
+## Bends a limb so its end comes to rest on a point.
+func _put(top: String, low: String, end: String, to: Vector3, much: float, bend: float) -> void:
+	if much < 0.01: return
+	var a: float = _p[low].distance_to(_p[top])
+	var b: float = _p[end].distance_to(_p[low])
+	var d := clampf(to.distance_to(_at[top]), absf(a - b) + 0.02 * a, (a + b) * 0.995)
+	var need := PI - acos(clampf((a * a + b * b - d * d) / (2.0 * a * b), -1.0, 1.0))
+	var is_now: float = (_e[top] * (_p[low] - _p[top])).angle_to(_e[low] * (_p[end] - _p[low]))
+	_bend(top, low, end, (need - is_now) * much, bend)
+	_place(end)
+	var q := Quaternion.IDENTITY.slerp(Quaternion((_at[end] - _at[top]).normalized(), (to - _at[top]).normalized()), much)
+	_e[top] = q * _e[top]
+	var knee: Quaternion = q * _e[low]
+	_place(low); _e[low] = knee
+	_place(end)
+
+
+## Turns the pose into its mirror image, or part of the way there.
+func _mirror(much: float) -> void:
+	var g := {}; var was := {}; var over := {}
+	for k: String in _all:
+		g[k] = skel.get_bone_global_pose(_all[k]).basis.orthonormalized().get_rotation_quaternion()
+		over[k] = skel.get_bone_global_pose(skel.get_bone_parent(_all[k])).basis.orthonormalized().get_rotation_quaternion()
+		was[k] = skel.get_bone_pose_rotation(_all[k])
+	var made := {}
+	for k: String in _all:
+		var o: String = k.left(-1) + ("L" if k[-1] == "R" else "R") if k[-1] in ["R", "L"] else k
+		var d: Quaternion = _to_body * (g[o] * _rest[o].inverse()) * _to_body.inverse()
+		d = _to_body.inverse() * Quaternion(d.x, -d.y, -d.z, d.w) * _to_body
+		made[k] = g[k].slerp((d * _rest[k]).normalized(), much)
+	for k: String in _all:
+		var b := skel.get_bone_parent(_all[k])
+		var name: Variant = _all.find_key(b)
+		var held: Quaternion = made[name] if name != null else over[k]
+		_saved.append([_all[k], was[k]])
+		skel.set_bone_pose_rotation(_all[k], (held.inverse() * made[k]).normalized())
+	var hips: int = _id["body"]
+	var above := skel.get_bone_global_pose(skel.get_bone_parent(hips))
+	var at: Vector3 = _to_body * (above * _hips_at)
+	at.x *= 1.0 - 2.0 * much
+	skel.set_bone_pose_position(hips, above.affine_inverse() * (_to_body.inverse() * at))
+
+
+## Takes the move as it is, swaps left and right if the other leg leads, and melts it out of whatever he did before.
+func source(dt: float, key: String, melt: float, clip: bool) -> void:
+	_saved = []
+	_hips_at = skel.get_bone_pose_position(_id["body"])
+	var s: String = hero.state
+	if key != playing:
+		var before := playing.get_slice(":", 0)
+		var twin := _twin
+		if s == "flip" and before != "flip": _twin = not _twin # pushes off with the other leg
+		elif s in IN_AIR and before not in IN_AIR:
+			if before == "move" and _p: _twin = _p["shinL"].dot(_dir(Vector3.FORWARD)) > _p["shinR"].dot(_dir(Vector3.FORWARD)) # the knee that is up in the run stays up
+			elif before in ["perch", "trunk", "kick", "hop", "swoop"]: _led = not _led; _twin = _led # left, right, left, from tree to tree
+			else: _twin = false
+		elif s not in IN_AIR: _twin = false
+		if fixed >= 0 and s in IN_AIR: _twin = fixed % 2 == 1
+		playing = key
+		if (melt > 0.0 or twin != _twin) and _shown.size() == _bones.size():
+			_old = _shown.duplicate(); _old_hips = _shown_hips
+			_melt = 0.0; _melt_len = maxf(melt, 0.08 if twin != _twin else 0.0)
+	if clip and _twin and _all: _mirror(1.0)
+	_melt = minf(1.0, _melt + dt / _melt_len)
+	var w := smoothstep(0.0, 1.0, _melt)
+	_shown.resize(_bones.size())
+	if w < 1.0:
+		for i in _bones.size():
+			var q := skel.get_bone_pose_rotation(_bones[i])
+			_saved.append([_bones[i], q])
+			_shown[i] = _old[i].slerp(q, w)
+			skel.set_bone_pose_rotation(_bones[i], _shown[i])
+		_shown_hips = _old_hips.lerp(skel.get_bone_pose_position(_id["body"]), w)
+		skel.set_bone_pose_position(_id["body"], _shown_hips)
+	else:
+		for i in _bones.size(): _shown[i] = skel.get_bone_pose_rotation(_bones[i])
+		_shown_hips = skel.get_bone_pose_position(_id["body"])
+
+
+func pose(dt: float, clip: bool) -> void:
+	if not ready(): return
+	_choose(dt)
+	var s: String = hero.state
+	_tilt = Quaternion.IDENTITY if clip else hero.pivot.quaternion
+	var above := {}
+	for k: String in _id: # read everything first: each write makes the skeleton work itself out again
+		var g := skel.get_bone_global_pose(_id[k])
+		_p[k] = g.origin; _r[k] = g.basis.orthonormalized().get_rotation_quaternion()
+		var parent := skel.get_bone_parent(_id[k])
+		above[k] = skel.get_bone_global_pose(parent).basis if parent >= 0 else Basis.IDENTITY
+		_saved.append([_id[k], skel.get_bone_pose_rotation(_id[k])])
+	_saved.reverse() # undone last to first, so the oldest one counts
+	var hips_now := skel.get_bone_pose_position(_id["body"])
+	var v := {}
+	for k: String in SLOTS: v[k] = _now[k]
+	var planted: bool = MOVES[s][4] if MOVES.has(s) else false
+	# never quite still
+	var br := sin(_time * 1.7); var sway := sin(_time * 0.83 + 1.0)
+	if s in IN_AIR and not off:
+		var w := 4.0 if s == "fall" else 2.5
+		v["aR"] += Vector3(sin(_time * 5.3) * w, cos(_time * 4.1) * w, 0); v["aL"] += Vector3(cos(_time * 4.7) * w, sin(_time * 5.9) * w, 0)
+	elif s in ["idle", "perch", "trunk"] and not off:
+		v["c"] += Vector3(br * 1.2, 0, sway * 0.9); v["aR"] += Vector3(0, br * 1.2, 0); v["aL"] += Vector3(0, br * 1.2, 0)
+	var hand := 0.0
+	if not _landing.is_empty():
+		var l: float = hero._land * hero._land * (0.35 + 0.65 * hero.impact) * (1.0 if clip else 0.5)
+		if hero._land <= 0.0 or off or not s in ["idle", "move"]: _landing = {}
+		else:
+			for k: String in SLOTS: if s == "idle" or k in ["m", "c", "h"]: v[k] += _landing.get(k, Vector3.ZERO) * l * 0.7
+			if _landing.has("hand") and s == "idle": hand = smoothstep(0.0, 0.35, hero._land) * (1.0 if clip else 0.5)
+	# coming to a stop: his weight runs on over his feet for a moment, then settles back
+	_brake = lerpf(_brake, clampf(-hero.accel / 40.0, 0.0, 1.0) if s in ["idle", "move", "skid"] and not off else 0.0, 1.0 - exp(-dt * (14.0 if hero.accel < -8.0 else 5.0)))
+	if clip and s in ["idle", "skid"]:
+		v["b"].x += _brake * (13.0 if s == "skid" else 7.0); v["m"] += Vector3(0, -0.07, -0.05) * _brake
+		v["c"].x -= _brake * 5.0; v["aR"].y += _brake * 14.0; v["aL"].y += _brake * 14.0
+	# hills: into the slope going up, sitting back going down, soles flat on it
+	var hill: Vector2 = hero.slope if clip and s in ["idle", "move", "skid"] and not off else Vector2.ZERO
+	if hill.length() < 0.03: hill = Vector2.ZERO
+	v["m"].y -= hill.length() * 0.13
+	if s == "move": v["c"].x -= clampf(hill.y * 22.0, -14.0, 12.0); v["h"].x += clampf(hill.y * 22.0, -14.0, 12.0) * 0.8
+	# the crouch on a spot: his own stance, lower and with the feet closer together
+	var low: bool = clip and s in ["perch", "trunk"]
+	_crouch = lerpf(_crouch, 1.0 if low and hero.state_t >= 0.20 else 0.0, 1.0 - exp(-dt * (9.0 if low else 25.0)))
+	_narrow = lerpf(_narrow, 0.62 if low else 1.0, 1.0 - exp(-dt * 16.0))
+	if low:
+		planted = true
+		v["m"].y -= 0.09 * _crouch; v["c"].x -= 5.0 * _crouch; v["h"].x += 5.0 * _crouch
+	var step := {"R": 0.0, "L": 0.0}
+	if clip and s == "perch" and hero.step_u >= 0.0: # steps round: the inside foot first, the other one follows
+		var a := sin(PI * clampf(hero.step_u / 0.56, 0.0, 1.0)); var b := sin(PI * clampf((hero.step_u - 0.44) / 0.56, 0.0, 1.0))
+		step = {"L": a, "R": b} if hero.step_dir > 0.0 else {"R": a, "L": b}
+		var all := sin(PI * clampf(hero.step_u, 0.0, 1.0))
+		v["m"].y += 0.11 * all; v["b"].z += hero.step_dir * (b - a) * 5.0; v["c"].x += 7.0 * all; v["c"].y += hero.step_dir * 12.0 * all
+		for n: String in ["aR", "aL"]: v[n] += Vector3(0, 34.0, -22.0) * all
+	if s in CLIMBING or planted:
+		v["lR"] = Vector3.ZERO; v["lL"] = Vector3.ZERO
+	if not planted: v["m"] = Vector3.ZERO
+	if s in CLIMBING: v["b"] = Vector3.ZERO
+	# the body, top down
+	var turn := Vector2(clampf(_look.x, -72.0, 72.0), clampf(_look.y, -30.0, 38.0))
+	var slow := Vector2(clampf(_slow_look.x, -72.0, 72.0), clampf(_slow_look.y, -30.0, 38.0))
+	var shift: Vector3 = _dir(v["m"]) / _unit
+	_e["body"] = _rot(v["b"]); _at["body"] = _p["body"] + shift
+	_place("chest"); _e["chest"] = _rot(v["c"] + Vector3(slow.y * 0.2, slow.x * 0.36, 0)) * _e["chest"]
+	_place("head"); _e["head"] = _rot(v["h"] + Vector3(turn.y * 0.8, turn.x - slow.x * 0.36, 0)) * _e["head"]
+	for n: String in ["R", "L"]:
+		var side := 1.0 if n == "R" else -1.0
+		_limb("arm" + n, "fore" + n, "hand" + n, side, v["a" + n], 1.0)
+		_limb("leg" + n, "shin" + n, "foot" + n, side, v["l" + n], -1.0)
+		if planted: # the feet stay exactly where the move put them
+			var to: Vector3 = _p["foot" + n]
+			var mine := _to_body * to * _unit # in his own space, metres
+			var move := Vector3(mine.x * (_narrow - 1.0), step[n] * 0.17, mine.z * (_narrow - 1.0)) + Vector3(side * 0.05 * step[n], hill.x * mine.x - hill.y * mine.z, 0)
+			if clip and s in ["idle", "perch"]: # a foot that has to go somewhere is picked up, never dragged
+				var far: float = 0.0 if _feet[n] == Vector3.INF or dt <= 0.0 else Vector2(mine.x - _feet[n].x, mine.z - _feet[n].z).length() / dt
+				_hop_up[n] = lerpf(_hop_up[n], clampf((far - 0.35) * 0.045, 0.0, 0.10) if _melt < 1.0 and hero._land <= 0.0 else 0.0, 1.0 - exp(-dt * 22.0))
+				move.y += _hop_up[n]
+			else: _hop_up[n] = 0.0
+			_feet[n] = mine
+			if move.length() > 0.001 or shift.length() * _unit > 0.0005 or v["b"].length() > 0.05:
+				_put("leg" + n, "shin" + n, "foot" + n, to + _to_body.inverse() * move / _unit, 1.0, -1.0)
+			_e["foot" + n] = _to_body.inverse() * Quaternion.from_euler(Vector3(atan(hill.y), 0, atan(hill.x))) * _to_body if hill != Vector2.ZERO else Quaternion.IDENTITY
+	if _touch > 0.01 or hand > 0.01:
+		var into := skel.global_transform.affine_inverse() * hero.global_transform
+		if _touch > 0.01:
+			var n := "R" if hero.side > 0.0 else "L"
+			var point: Vector3 = into * Vector3(hero.side * (hero.wall_gap - 0.09), hero.HIP_Y + _touch_at.x + sin(_time * 9.0) * 0.02, _touch_at.y + sin(_time * 6.0) * 0.04)
+			_put("arm" + n, "fore" + n, "hand" + n, point, _touch, 1.0)
+		if hand > 0.01:
+			var n := "L" if _landing.get("flip", false) else "R"
+			var up := _dir(Vector3.UP)
+			var sole: float = minf(_p["footR"].dot(up), _p["footL"].dot(up)) - 0.105 / _unit # the ground is under his feet
+			var spot: Vector3 = into * Vector3(0.22 if n == "R" else -0.22, 0.0, -0.36)
+			_put("arm" + n, "fore" + n, "hand" + n, spot + up * (sole + 0.15 / _unit - spot.dot(up)), hand, 1.0)
+	for k: String in _id:
+		var o: String = _over[k]
+		var held: Quaternion = (_e[o] if o != "" else Quaternion.IDENTITY) * above[k].orthonormalized().get_rotation_quaternion()
+		skel.set_bone_pose_rotation(_id[k], (held.inverse() * _e[k] * _r[k]).normalized())
+	if shift.length_squared() > 0.0: skel.set_bone_pose_position(_id["body"], hips_now + above["body"].inverse() * shift)

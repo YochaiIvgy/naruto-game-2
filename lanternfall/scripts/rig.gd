@@ -31,6 +31,16 @@ var leap_style := 0
 var hop_len := 0.3
 var hop_tilt := 0.0             # nose up or down along the line of flight, degrees
 var kick_lean := Vector2.ZERO  # how far the wall is to the side, and behind him
+var mirror := false            # left and right swapped, chosen anew for each move
+var look := Vector2.ZERO       # where he looks compared to where his body points: to the left, up (degrees)
+var wall_gap := 0.42
+var load_up := 0.0             # how long E was held for this leap: 0 a tap, 1 fully loaded
+var zip := 0.0                 # which way this leg of a zip goes off: -1 left, 1 right
+var slope := Vector2.ZERO      # how steeply the ground rises to his right, ahead (metres per metre)
+var step_u := -1.0             # 0..1 while he steps round on the spot
+var step_dir := 1.0            # +1 = to the left
+var _dice := RandomNumberGenerator.new()
+const SWAPS := ["leap", "hop", "swoop", "jump", "fall", "dive", "vault", "perch", "skid", "cling"]
 var _spring := {}               # joint -> [rotation, angular velocity]
 var _start := 0.0
 
@@ -230,6 +240,7 @@ func _plain() -> ShaderMaterial:
 func set_state(s: String, blend := 0.12) -> void:
 	if s == state: return
 	_snapshot()
+	if s in SWAPS and (state not in SWAPS or state in ["perch", "skid", "cling"]): mirror = _dice.randf() < 0.5
 	state = s
 	state_t = 0.0
 	_blend = 0.0
@@ -283,6 +294,34 @@ func _cycle(k: float) -> Dictionary:
 	p["_hop"] = pick.call(0.012, 0.045, 0.05) * -cos(phase * 2.0) - pick.call(0.0, 0.035, 0.12)
 	p["_ground"] = true
 	return p
+
+
+func _swapped(p: Dictionary) -> Dictionary:
+	var out := {}
+	for k: String in p:
+		var to := k
+		if not k.begins_with("_") and k[-1] in ["R", "L"]: to = k.left(-1) + ("L" if k[-1] == "R" else "R")
+		if p[k] is Vector3: out[to] = Vector3(p[k].x, -p[k].y, -p[k].z)
+		else: out[to] = -p[k] if k in ["_yaw", "_roll"] else p[k]
+	return out
+
+
+## Turning in the crouch: the foot on the inside goes first, the other one follows, the arms keep the balance.
+func _step_round(p: Dictionary) -> void:
+	var a := sin(PI * clampf(step_u / 0.56, 0.0, 1.0))
+	var b := sin(PI * clampf((step_u - 0.44) / 0.56, 0.0, 1.0))
+	var one := "L" if step_dir > 0.0 else "R"
+	var two := "R" if step_dir > 0.0 else "L"
+	var all := sin(PI * clampf(step_u, 0.0, 1.0))
+	for n: String in ["R", "L"]: # up a little, so there is room to step
+		p["leg" + n] *= Vector3(1.0 - 0.16 * all, 1, 1); p["shin" + n] *= Vector3(1.0 - 0.16 * all, 1, 1)
+	for d: Array in [[one, a], [two, b]]:
+		var out := 1.0 if d[0] == "R" else -1.0
+		p["leg" + d[0]] += Vector3(17 * d[1], 0, out * 13 * d[1]); p["shin" + d[0]] += Vector3(-24 * d[1], 0, 0); p["foot" + d[0]] += Vector3(-14 * d[1], 0, 0)
+	p["hips"] += Vector3(0, 0, step_dir * (b - a) * 5.0)
+	p["spine"] += Vector3(5 * all, step_dir * 9.0 * all, 0)
+	p["chest"] += Vector3(5 * all, step_dir * 8.0 * all, 0)
+	p["armR"] = p["armR"].lerp(Vector3(12, 0, 50), all * 0.75); p["armL"] = p["armL"].lerp(Vector3(12, 0, -50), all * 0.75)
 
 
 func _both(p: Dictionary, n: String, v: Vector3) -> void:
@@ -459,6 +498,8 @@ func animate(dt: float) -> void:
 			var mark := PI * 0.5 + s * PI
 			if floorf((phase - mark) / TAU) > floorf((was - mark) / TAU): footstep.emit(1 if s == 0 else -1)
 	var p := _pose()
+	if mirror and state in SWAPS: p = _swapped(p)
+	if step_u >= 0.0 and state == "perch": _step_round(p)
 	# landing compression layered over whatever comes next
 	_land = maxf(0.0, _land - dt / lerpf(0.16, 0.42, impact))
 	var sq := _land * _land * (0.25 + 0.75 * impact)

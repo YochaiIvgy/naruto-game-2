@@ -72,6 +72,18 @@ func _ready() -> void:
 		var t: Node = load("res://scripts/looktest.gd").new()
 		t.main = self
 		add_child(t)
+	elif args.has("--varyfilm"):
+		var t: Node = load("res://scripts/varyfilm.gd").new()
+		t.main = self
+		add_child(t)
+	elif args.has("--posefilm"):
+		var t: Node = load("res://scripts/posefilm.gd").new()
+		t.main = self
+		add_child(t)
+	elif args.has("--posecheck"):
+		var t: Node = load("res://scripts/posecheck.gd").new()
+		t.main = self
+		add_child(t)
 	elif args.has("--strips"):
 		var t: Node = load("res://scripts/strips.gd").new()
 		t.main = self
