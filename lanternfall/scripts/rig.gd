@@ -494,6 +494,10 @@ func _reach(p: Dictionary) -> float:
 func fresh_leap() -> void: pass
 
 
+var into_next := 0.0           # E: how much he turns on the next spot, + is left. He comes down leaning that way already
+var over_edge := false          # up a wall and over the roof edge: the tucked flip, or the vault on a plain ledge
+
+
 ## True when the leap itself also shows how he comes down.
 func whole_arc() -> bool: return false
 

@@ -261,6 +261,7 @@ func _prepare_clips() -> void:
 ## Every move is made of his own clips. The falling clip (jmp1) is a full spin, so it is never used:
 ## going up and coming down are both the jump, held at the moment that fits the arc.
 func _motion() -> String:
+	if over_edge and state in ["flip", "vault"]: return "" # the coded move, with its full turn
 	match state:
 		"climb", "wallrun": return "run1" # the normal run, leaned onto the wall
 		"idle", "move":
@@ -317,10 +318,11 @@ func _zip_pose(clip: String) -> void:
 	else:
 		_off = 0.0 if push == 0.0 else 1.0 - smoothstep(0.045, clampf(hop_len * 0.6, 0.09, 0.19), state_t)
 		_in = 1.0 - smoothstep(0.015, clampf(hop_len * 0.5, 0.06, 0.15), hop_len - state_t)
-		var way: float = zip if absf(zip) > 0.3 or push == 0.0 else -push * 0.7
-		_zip = lerpf(_zip, clampf(way * 1.6, -1.0, 1.0), 0.45)
+		var turning := smoothstep(0.05, 0.55, absf(zip)) # leaning is for a change of direction, straight ahead he simply leaps
+		_zip = lerpf(_zip, clampf(zip * 1.6, -1.0, 1.0), 0.45)
 		_add("dsh0l", 0.143, 1.0)
 		_add("dsh0l", 0.343, 0.5 - 0.5 * _zip)
+		_add("run1", (STRIKE_L if next == STRIKE_R else STRIKE_R) + 0.172 + 0.030 * clampf(state_t / maxf(hop_len, 0.1), 0.0, 1.0), 1.0 - turning)
 		if push != 0.0: _add("run1", (STRIKE_R if push > 0.0 else STRIKE_L) + 0.172, _off)
 		_add("run1", next, _in)
 	_clips.play("movement/" + clip, 0.0)
@@ -330,10 +332,10 @@ func _zip_pose(clip: String) -> void:
 ## the legs over the top, reaches ahead coming down. The longer E was held the more it opens up into the jump, and coming
 ## down fast he always dives with his arms back.
 func _fly_pose(dt: float, fresh: bool) -> void:
-	if _new_leap and state == "leap": # both legs when he goes for height: a long E, or a short one that has to go steeply up
+	if _new_leap and state == "leap": # one leg after the other; both only when he goes nearly straight up
 		_new_leap = false
 		var steep := rad_to_deg(atan2(vy, maxf(Vector2(world_vel.x, world_vel.z).length(), 4.0)))
-		pair = maxf(smoothstep(0.10, 0.45, load_up), smoothstep(49.0, 56.0, steep))
+		pair = maxf(smoothstep(61.0, 63.0, steep), smoothstep(52.5, 55.0, vy)) if pair <= 0.0 else 0.0 # nearly straight up or as high as he can, and never twice in a row
 		tuck = vary._rng.randf()
 	elif fresh and state != "leap": pair = 0.0
 	if state == "leap": _held_for = pair
@@ -450,11 +452,13 @@ func _lean(dt: float, up: float) -> void:
 			var open := clampf(-15.0 - vy * 0.45, -30.0, -8.0) if state in ["leap", "dive"] else 0.0
 			goal = Quaternion(Vector3.RIGHT, deg_to_rad(lerpf(clampf(path * 0.55, -30.0, 26.0), open, _open))) # along the curve: up, over, down
 			if pair > 0.0: goal = goal.slerp(Quaternion(Vector3.RIGHT, deg_to_rad(lerpf(-20.0, -32.0, arc_u * 2.0) if arc_u < 0.5 else lerpf(-32.0, -6.0, arc_u * 2.0 - 1.0))), pair)
+			goal = Quaternion(Vector3.BACK, clampf(turn * 0.11, -0.38, 0.38)) * goal # leans into a bend of the arc
 			var down := 1.0 - smoothstep(0.03, 0.26, near)
 			if down > 0.0: goal = Quaternion.IDENTITY.slerp(goal, 1.0 - 0.75 * down); goal = Quaternion(Vector3.BACK, deg_to_rad(lean_to * 0.8 * down)) * goal
 		"hop", "swoop":
 			goal = Quaternion(Vector3.BACK, deg_to_rad(-17.0 * _zip * (1.0 - _in) + lean_to * 0.7 * _in)) * Quaternion(Vector3.RIGHT, deg_to_rad(clampf(hop_tilt * 0.8, -38.0, 38.0) * (1.0 - 0.6 * maxf(_in, _off))))
 			out = lerpf(0.30, -0.10, maxf(_in, _off))
+	if absf(into_next) > 0.02 and state in ["leap", "perch"]: goal = Quaternion(Vector3.BACK, deg_to_rad(19.0 * into_next)) * goal
 	var f := 1.0 - exp(-dt * (34.0 if state in ["hop", "swoop", "kick"] else 20.0))
 	_tip = _tip.slerp(goal, f)
 	_out = lerpf(_out, out, f)

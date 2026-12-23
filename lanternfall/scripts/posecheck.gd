@@ -44,6 +44,7 @@ func _ready() -> void:
 	check("E still leaves at once", p.state != Player.S.PERCH, "state %d" % p.state)
 	await ticks(200)
 	# zigzags: he leans to the side each leg goes
+	var level := []
 	var legs := 0; var right := 0; var log_of := []; var both := [0, 0]
 	for start: Vector3 in [Vector3(14, 3.4, 84), Vector3(-150, 30, 40), Vector3(-190, 30, 60)]:
 		keys([]); p.place(start, 0); turn_to(Vector3(40, 3, -125) if start.x > 0 else Vector3(-230, 14, 60), 1.0); keys(["fwd"]); await ticks(90)
@@ -53,6 +54,11 @@ func _ready() -> void:
 				await ticks(1)
 				if p.state == Player.S.HOP and p._arc <= 0.0 and p._path_len > 0.12:
 					var u := p._t / p._path_len
+					if was_t < 0.5 and u >= 0.5 and absf(rig.zip) < 0.03 and rig.lean_to == 0.0:
+						await get_tree().process_frame
+						var sk := rig.skel
+						var top: Vector3 = rig.to_local(sk.to_global(sk.get_bone_global_pose(rig._bone("neck")).origin)) - rig.to_local(sk.to_global(sk.get_bone_global_pose(rig._bone("Hips")).origin))
+						level.append(roundi(rad_to_deg(atan2(top.x, Vector2(top.y, top.z).length()))))
 					if was_t < 0.62 and u >= 0.62 and absf(rig.zip) > 0.35:
 						await get_tree().process_frame
 						var s := rig.skel
@@ -62,18 +68,22 @@ func _ready() -> void:
 					was_t = u
 				else: was_t = 0.0
 	check("leans into every leg of a zigzag", legs > 3 and right >= legs * 0.9, "%d of %d legs, %d left and %d right (way:lean) %s" % [right, legs, both[0], both[1], log_of])
+	var worst := 0
+	for v: int in level: worst = maxi(worst, absi(v))
+	check("straight ahead he does not lean", worst <= 6, "%d straight legs, degrees to the side %s" % [level.size(), level])
 	# E: a tap is the tree jump, a hold opens up into the jump
 	var seen := []; var apart := 9.0
-	for hold: float in [0.03, 0.03, 0.40, 0.90]:
+	for hold: float in [0.03, 0.03, 0.40, 0.90, 0.91]: # the last one: full, and looking up
 		keys([]); p.place(Vector3(14, 3.4, 84), 0); await ticks(30)
 		p._perch = [p.global_position, World.P.TOP, 0.0, -1, Vector3.ZERO]; p.lit = true; p._through = false; p._go(Player.S.PERCH); await ticks(40)
+		main.cam.pitch = 0.35 if hold > 0.905 else -0.16
 		Input.action_press("launch"); await ticks(int(hold * 120)); Input.action_release("launch")
 		for k in 60: await ticks(1); if p._leaping: break
 		await ticks(30)
 		seen.append([snappedf(rig._open, 0.01), rig.vary._twin])
-		if hold > 0.8:
+		if hold > 0.905:
 			var sk := rig.skel; apart = sk.to_global(sk.get_bone_global_pose(rig._bone("RightFoot")).origin).distance_to(sk.to_global(sk.get_bone_global_pose(rig._bone("LeftFoot")).origin))
-	check("E pose fits the press", seen[0][0] < 0.1 and seen[1][0] < 0.1 and seen[2][0] > 0.6 and seen[3][0] > 0.9 and apart < 0.24, "tap %s, tap %s, half %s, full %s (0 = one leg, 1 = both legs, other leg first), feet %.2f m apart in the long one" % (seen + [apart]))
+	check("E pose fits the press", seen[0][0] < 0.1 and seen[1][0] < 0.1 and seen[2][0] < 0.1 and seen[3][0] < 0.1 and seen[4][0] > 0.9 and apart < 0.24, "tap %s, tap %s, half %s, full %s, full straight up %s (0 = one leg, 1 = both legs, other leg first), feet %.2f m apart in the long one" % (seen + [apart]))
 	check("the other leg leads next time", seen[0][1] != seen[1][1], "")
 	await ticks(200)
 	# cost

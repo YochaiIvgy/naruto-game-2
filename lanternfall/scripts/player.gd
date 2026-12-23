@@ -921,18 +921,61 @@ func _choose_feet(leg: Vector3) -> void:
 
 
 ## Every leg of a zigzag has its own lean: to the right when it goes off to the right of the way to the goal, to the left
-## when it goes left, and the sharper the angle the more. A straight zip leans the way he turns for it.
+## when it goes left, and the sharper the angle the more. Straight ahead there is nothing to lean for: only when he was
+## already flying another way does he lean into the turn.
 func _lean_into(leg: Vector3) -> void:
 	_choose_feet(leg)
 	var way: Vector3 = (_perch[0] - _zip_from) * Vector3(1, 0, 1)
 	var flat := leg * Vector3(1, 0, 1)
 	if flat.length() < 1.0 or way.length() < 1.0: rig.zip = 0.0; return
 	var angle := -way.signed_angle_to(flat, Vector3.UP)
-	if absf(angle) < 0.05: angle = -Vector3(-sin(facing), 0, -cos(facing)).signed_angle_to(flat, Vector3.UP) * 0.6
-	rig.zip = clampf(rad_to_deg(angle) / 32.0, -1.0, 1.0)
+	if _via.is_empty() and global_position.distance_to(_zip_from) < 1.0: # no touch on the way: one straight leap
+		angle = -_flew.signed_angle_to(flat, Vector3.UP) * 0.7 if _flew.length() > 7.0 else 0.0
+	rig.zip = signf(angle) * smoothstep(7.0, 32.0, rad_to_deg(absf(angle)))
 
+
+## An edge can be taken from its side as well: when he comes along it and looks along it or away from it, he plants his feet
+## on the wall right below the edge and goes on from there. Whoever comes from above or wants over it lands on top.
+func _beside(q: Array, air: bool) -> Array:
+	var got := _wall_under(q, air)
+	return got if got[1] is int else []
+
+
+## The wall spot itself, or what speaks against it.
+func _wall_under(q: Array, air: bool) -> Array:
+	if q[1] != World.P.TOP or q.size() < 5: return ["", "flat top"]
+	var n: Vector3 = (q[4] as Vector3) * Vector3(1, 0, 1)
+	var to: Vector3 = q[0] - global_position
+	var flat := to * Vector3(1, 0, 1)
+	if n.length() < 0.5: return ["", "no side"]
+	if flat.length() < 6.0 or -to.y > flat.length() * 0.45: return ["", "from above"]
+	n = n.normalized()
+	if absf(flat.normalized().dot(n)) > 0.92: return ["", "head on"]
+	if _launch_dir().dot(n) < -0.30: return ["", "wants over it"]
+	var hit := {}
+	for down: float in [0.95, 1.35]: # under a roof the wall stands further in
+		var at: Vector3 = q[0] - Vector3.UP * down
+		hit = _ray(at + n * 1.3, at - n * 0.9, 1)
+		if hit and absf(hit.normal.y) < 0.35 and hit.normal.dot(n) > 0.75: break
+		hit = {}
+	if hit.is_empty(): return ["", "no wall there"]
+	n = (hit.normal * Vector3(1, 0, 1)).normalized()
+	var at: Vector3 = hit.position
+	if not _ray(at + n * 1.0, at + n * 1.0 - Vector3.UP * 1.7).is_empty(): return ["", "something below"]
+	if _ray(at + n * 0.9 - Vector3.UP * 0.6, at - n * 0.4 - Vector3.UP * 0.6, 1).is_empty(): return ["", "wall too low"]
+	if _throw(at + n * 0.42 - Vector3.UP * 0.5, air).is_empty(): return ["", "no way there"]
+	return [at, World.P.TRUNK, 0.0, 1, n, true]
+
+
+func _why_not(q: Array) -> String:
+	var got := _wall_under(q, true)
+	return "good" if got[1] is int else got[1]
+
+
+var _flew := Vector3.ZERO      # how he was moving when he pressed
 
 func _start_hop(through: bool) -> void:
+	_flew = h
 	_zip_from = global_position; _on_foot = false; state_before = state
 	var air := state in [S.AIR, S.DASH]
 	_hop_buf = 0.0
@@ -941,6 +984,9 @@ func _start_hop(through: bool) -> void:
 	_next = []; _next_e = false; _via = []; _route = []
 	if state == S.PERCH and _t > FLOW: chain = 0
 	_perch = _pick()
+	if through:
+		var side := _beside(_perch, air)
+		if side: _perch = side
 	var free := _throw(_perch[0], air) if through else []
 	if through and free.is_empty(): # it was marked, so he goes
 		free = _throw(_perch[0], air, global_position, 1.0, true) # on with the arc he is in, bent as much as it takes
@@ -1324,7 +1370,9 @@ func _fly(air: bool) -> void:
 	if _perch[1] == World.P.TRUNK: # land on the side of the trunk, alternating left and right
 		var right := _hop_dir.cross(Vector3.UP)
 		var out: Vector3 = _perch[4]
-		_hop_side = -_hop_side if out == Vector3.ZERO else (-1.0 if out.dot(right) > 0.0 else 1.0)
+		if _perch.size() > 5: _hop_dir = (_hop_dir - out * _hop_dir.dot(out)).normalized(); right = _hop_dir.cross(Vector3.UP) # a wall: he runs in along it
+		var want := right.dot(_launch_dir()) if _through else 0.0 # E: the side he wants to go on to
+		_hop_side = (-signf(want) if absf(want) > 0.2 else -_hop_side) if out == Vector3.ZERO else (-1.0 if out.dot(right) > 0.0 else 1.0)
 		_n = right * -_hop_side if out == Vector3.ZERO else out
 		b += _n * (float(_perch[2]) + 0.42) - Vector3.UP * 0.5
 	_land_at = b
@@ -1415,7 +1463,7 @@ func _hop() -> void:
 	sound.play("thunk", randf_range(0.92, 1.08))
 	var up := _n if _perch[1] == World.P.TRUNK else Vector3.UP
 	_stood = [global_position, up]
-	if _perch[1] == World.P.TOP: fx.dust(global_position, 7, 2.2, Color("d8c9ae"))
+	if _perch[1] == World.P.TOP or _perch.size() > 5: fx.dust(global_position, 7, 2.2, Color("d8c9ae"))
 	else:
 		sound.play("rustle", randf_range(0.9, 1.1))
 		_leaves(14, _hop_dir * 3.0)
@@ -1501,7 +1549,7 @@ func _leap() -> void:
 	if big > 0.4: fx.ring(c, 3.4 * big, 0.5, Color(1, 0.9, 0.7, 0.8), Vector3.UP); fx.dust(global_position, 10, 5.0 * big, _ground_col())
 	fx.ring(c, 1.7 + 0.2 * k, 0.36, Color(1, 0.8, 0.45, 0.95), velocity.normalized())
 	for i in 12 + 3 * k: fx.ember(c + Vector3(randf_range(-.4, .4), randf_range(-.4, .4), randf_range(-.4, .4)), -d * randf_range(1, 8) + Vector3.UP * randf_range(-3, 1), 0.045, 0.5)
-	if _perch[1] == World.P.TOP: fx.dust(global_position, 8, 3.2, Color("d8c9ae"))
+	if _perch[1] == World.P.TOP or _perch.size() > 5: fx.dust(global_position, 8, 3.2, Color("d8c9ae"))
 	else: _leaves(18, -d * 4.0)
 
 
@@ -1669,7 +1717,9 @@ func _process(dt: float) -> void:
 		S.CLIMB: want = atan2(_n.x, _n.z)
 		S.WALLRUN: want = atan2(-_run_dir.x, -_run_dir.z)
 		S.VAULT: want = atan2(-_after.x, -_after.z)
-		S.HOP, S.KICK: want = atan2(-_hop_dir.x, -_hop_dir.z)
+		S.HOP, S.KICK:
+			want = atan2(-_hop_dir.x, -_hop_dir.z)
+			if _arc > 0.0 and state == S.HOP and _path_len - _t > 0.12 and Vector2(velocity.x, velocity.z).length() > 6.0: want = atan2(-velocity.x, -velocity.z) # an arc: he looks along the bend
 		S.PERCH:
 			var ld := _hop_dir if _perch[1] == World.P.TRUNK else _launch_dir()
 			want = atan2(-ld.x, -ld.z)
@@ -1677,10 +1727,11 @@ func _process(dt: float) -> void:
 	if state == S.GROUND and _skid > 0.0: want = facing
 	facing = lerp_angle(facing, want, 1.0 - exp(-dt * (22.0 if state in [S.CLIMB, S.WALLRUN, S.DASH, S.HOP, S.KICK] else 14.0)))
 	var tr := 0.0
-	if sp > 3.0 and _last_h.length() > 3.0 and dt > 0.0: tr = _last_h.signed_angle_to(h, Vector3.UP) / dt * clampf(sp / SPRINT, 0.2, 1.0)
+	var over := velocity * Vector3(1, 0, 1) if state == S.HOP and _arc > 0.0 else h
+	if sp > 3.0 and over.length() > 3.0 and _last_h.length() > 3.0 and dt > 0.0: tr = _last_h.signed_angle_to(over, Vector3.UP) / dt * clampf(sp / SPRINT, 0.2, 1.0)
 	_turn = lerpf(_turn, clampf(tr, -4.0, 4.0), 1.0 - exp(-dt * 9.0))
 	_accel = lerpf(_accel, clampf((sp - _last_h.length()) / maxf(dt, 0.001), -40.0, 40.0), 1.0 - exp(-dt * 8.0))
-	_last_h = h
+	_last_h = over
 	_turn_body(want, dt)
 	rig.global_position = shown
 	rig.rotation = Vector3(0, facing + _lag, 0)
@@ -1714,6 +1765,13 @@ func _process(dt: float) -> void:
 		S.HOP: rig.set_state("leap" if _arc > 0.0 and (_path_len - _t > 0.26 or rig.whole_arc()) else "hop" if _via.is_empty() else "swoop", 0.05 if _arc <= 0.0 else 0.10)
 		S.KICK: rig.set_state("kick", 0.03)
 		S.PERCH: rig.set_state("trunk" if _perch[1] == World.P.TRUNK else "perch", 0.055)
+	rig.over_edge = state == S.VAULT
+	var bend := 0.0
+	if _through and _perch and _perch[1] != World.P.TRUNK and (state == S.PERCH or state == S.HOP and _arc > 0.0 and _path_len - _t < 0.40):
+		var came := _hop_dir if state == S.PERCH else velocity * Vector3(1, 0, 1)
+		if came.length() > 0.5: bend = clampf(came.signed_angle_to(_launch_dir(), Vector3.UP) / 1.1, -1.0, 1.0)
+	elif state == S.AIR and _leaping: bend = rig.into_next * (1.0 - smoothstep(0.0, 0.25, _t))
+	rig.into_next = lerpf(rig.into_next, bend, 1.0 - exp(-dt * 11.0))
 	rig.animate(dt)
 	var fast := clampf((sp - 12.0) / 5.0, 0.0, 1.0) if state in [S.GROUND, S.AIR, S.DASH, S.WATER, S.HOP, S.KICK] else 0.0
 	var wall := 1.0 if state in [S.WALLRUN, S.CLIMB] and velocity.y > -2.0 else 0.0
