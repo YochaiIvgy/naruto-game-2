@@ -4,7 +4,7 @@ t=time.time(); p=subprocess.Popen(sys.argv[2:],stdout=subprocess.PIPE,stderr=sub
 import threading
 late=[]
 def stop():
-    late.append(1); subprocess.run(["taskkill","/T","/F","/PID",str(p.pid)],capture_output=True)
+    late.append(1); subprocess.run(["taskkill","/T","/F","/PID",str(p.pid)],capture_output=True) if sys.platform=="win32" else p.kill()
 k=threading.Timer(float(sys.argv[1]),stop); k.start()
 for l in p.stdout:
     sys.stdout.buffer.write(l); sys.stdout.buffer.flush()

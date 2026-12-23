@@ -19,10 +19,10 @@ func _ready() -> void:
 					await ticks(1); soared += int(rig.soar)
 					if p.state == Player.S.GROUND and k > 60: break
 				print("threw: in the pose for %d steps" % soared); p.place(Vector3(14, 3.4, 84), 0); main.cam.yaw = PI; main.cam.snap(); p.facing = PI; await ticks(6)
-			keys(keys_on); await ticks(70)
+			keys(keys_on); await ticks(34)
 			var bones := []
 			var low := []; var hips := []; var legs := []
-			for f in 60:
+			for f in 40:
 				await get_tree().process_frame
 				var y: Array = _feet().map(func(v: Vector3) -> float: return v.y - p.shown.y)
 				low.append(minf(y[0], y[1])); hips.append(rig.skel.to_global(rig.skel.get_bone_global_pose(rig._hips).origin).y - p.shown.y); legs.append(absf(_feet()[0].distance_to(_feet()[1])))
@@ -33,7 +33,7 @@ func _ready() -> void:
 					var to: Vector3 = p.shown + Vector3.UP * 0.85; var v := Basis(Vector3.UP, p.facing)
 					row.append(await big(to + v * Vector3(3.4, 0.1, 0), to))
 			for a: Array in [low, hips, legs]: a.sort()
-			m[" ".join(keys_on)] = [low[0], low[30], hips[0], hips[30], hips[-1], legs[30], legs[-1], bones]
+			m[" ".join(keys_on)] = [low[0], low[20], hips[0], hips[20], hips[-1], legs[20], legs[-1], bones]
 		seen.append(m); rows.append(row)
 	if filming: strip(rows, "afterstand")
 	for r in range(1, seen.size()):

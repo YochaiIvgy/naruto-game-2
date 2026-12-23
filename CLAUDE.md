@@ -33,10 +33,10 @@ traversal with top-studio animation. The world is original (town: Mizuakari). Ch
 - Wall running is as fast as running on the ground.
 - Holding Space: a shadow clone appears under him and throws him up high (the user's idea, 2026-12-23).
 - Standing: right after a run the wide stance, about two seconds later he steps his feet in and stands up into a relaxed idle with a little movement. Same idle on walls and on water. Hands never straight down with flat fingers: curled, like in the wide stance.
-- Hand-made standing poses (legs above all) were rejected twice as "completely horrible". Standing must come from a real open-licence animation; it is now Quaternius' Idle_Loop (CC0) through engine/bakeidle.py.
+- Hand-made standing poses, and then a free library idle with one foot far ahead, were both rejected ("absolute shit"). Asked for and used now: the stance of the Itachi character (2itc nut0), who just stands there with his hands down. Copied bone by bone by scripts/bakestand.gd.
 - The clone throw needs a natural, readable flight pose: arms not flung back, forward or to one side.
 - Water: he stands and runs on it with chakra on the feet like on walls. No swimming.
-- Wants the clothes and the hair to move for real when he runs (asked 2026-12-23).
+- Clothes and hair move for real when he runs, and the cloth should look realistic (folds, wrinkles, weight), not just wobble.
 - E should also use sides (walls, trunks), whatever flows. Overall aim: "you look at it and say whoa", flowy, silky smooth.
 
 
@@ -46,14 +46,14 @@ traversal with top-studio animation. The world is original (town: Mizuakari). Ch
   leaning, looking, feet), `loose.gd` (physics of hair, headband, jacket hem, cuffs), `cloth.gd` + `shaders/cloth.gdshader` (ripples in the fabric).
 - No clip sets every bone. Whatever a script puts on a bone has to be taken off again before the next frame (`poses.undo()`, `vary.undo()`),
   or it stays on him and bends the next run or jump. This broke the run once; `--afterstand` checks it.
-- `lanternfall/assets/idle.json` is the standing animation (Quaternius, CC0), made by `engine/bakeidle.py`.
+- `lanternfall/assets/idle.json` is the standing animation, copied from the character 2itc by `bakestand.gd`.
 
 ## Checks
 `engine/apply.sh <edit.py>` applies a scripted change and puts the old scripts back if the game no longer loads.
 `engine/run_quiet.sh <seconds> --<check>` runs without a picture: `--standfilm --afterstand --clothfilm --movefilm --posecheck --edgecheck --legcheck --part1|--part2`.
 `engine/run_test.sh <seconds> --<check>` makes pictures in `test_shots/`. `engine/check_quiet.sh <folder>` runs the control set, three at a time.
 Known leftover: `edging` (forest) marks 9 of 14 places.
-On a Mac the scripts look for Godot in Applications and use `python3` (needs numpy only for the animation tools).
+On a Mac the scripts look for Godot in Applications and use `python3` (`engine/env.sh`); `check_quiet.sh` needs a newer bash there (`brew install bash`). Not yet tried on a Mac.
 
 ## Plan
 1. Animation and feel (nearly there). 2. One really beautiful area of 500 x 500 m. 3. Loading while moving. 4. Better models with free libraries and AI help.

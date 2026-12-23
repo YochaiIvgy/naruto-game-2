@@ -1,12 +1,12 @@
 extends RefCounted
 ## Two looks that none of his clips has: standing at ease, and the flight after the clone's throw.
-## Standing is the idle of the Universal Animation Library by Quaternius (CC0), put on his body by engine/bakeidle.py.
+## Standing is copied bone by bone from a character who simply stands there (scripts/bakestand.gd).
 ## Both keep the hands of his own stance. With straight fingers he looks like a doll.
 const Chain := [["hips", ""], ["spine", "hips"], ["chest", "spine"], ["neck", "chest"], ["head", "neck"],
 	["armR", "chest"], ["foreR", "armR"], ["handR", "foreR"], ["armL", "chest"], ["foreL", "armL"], ["handL", "foreL"],
 	["legR", "hips"], ["shinR", "legR"], ["footR", "shinR"], ["legL", "hips"], ["shinL", "legL"], ["footL", "shinL"]]
 ## Degrees. x: forward (a knee and an elbow bend with it), y: turned to the left, z: outward to his right.
-const CLOSER := Vector2(0.82, 0.78) # his feet stand a little closer together than in the recording: sideways, front to back
+const CLOSER := Vector2(0.92, 1.0) # his feet stand a little closer together than under the long coat: sideways, front to back
 ## The throw, by how fast he goes up. Arms trail behind the movement, the way they really do: along him on the way up, floating
 ## out over the top, lifted on the way down. One knee leads.
 const SOAR := [
@@ -36,6 +36,7 @@ var _saved: Array[Quaternion] = [] # how the bones were before anything here tou
 var _saved_at := {}
 var _movers := {}              # the bones his stance also shifts -> [the middle of it, where they belong at ease]
 var _finger: Array[bool] = []
+var upright := false           # some characters simply stand there already: they keep what they have
 var _idle := []                # the standing clip: the rotation of every bone, picture by picture
 var _sway: Array[Vector3] = []
 var _length := 2.5
@@ -61,6 +62,9 @@ func _init(h: Node3D) -> void:
 			if k == 0: sum.append(q)
 			else: sum[i] = sum[i] + (q if sum[i].dot(q) > 0.0 else -q)
 	for q in sum: _mean.append(q.normalized())
+	for i in _bones.size(): skel.set_bone_pose_rotation(_bones[i], _mean[i])
+	for b: int in _movers: skel.set_bone_pose_position(b, _movers[b][0])
+	upright = (skel.get_bone_global_pose(h._hips).origin.y - _low(h)) > skel.get_bone_global_rest(h._hips).origin.y * 0.90
 	clips.stop(); skel.reset_bone_poses()
 	for b in _bones:
 		var up := skel.get_bone_parent(b); var on := false
@@ -76,8 +80,11 @@ func _init(h: Node3D) -> void:
 	var high := -INF
 	for n: String in _leg:
 		var at := skel.get_bone_global_pose(_leg[n][2]).origin
-		high = maxf(high, at.y); _spot[n] = middle + (at - middle) * Vector3(CLOSER.x, 1, CLOSER.y)
-	for n: String in _leg: _spot[n].y = high + 0.012; _reach(n, _spot[n]) # knees never quite straight
+		var top := skel.get_bone_global_pose(_leg[n][0]).origin; var knee := skel.get_bone_global_pose(_leg[n][1]).origin
+		var long := (top.distance_to(knee) + knee.distance_to(at)) * 0.9985 # legs as good as straight, never locked
+		var there: Vector3 = middle + (at - middle) * Vector3(CLOSER.x, 1, CLOSER.y)
+		high = maxf(high, top.y - sqrt(long * long - ((there - top) * Vector3(1, 0, 1)).length_squared())); _spot[n] = middle + (at - middle) * Vector3(CLOSER.x, 1, CLOSER.y)
+	for n: String in _leg: _spot[n].y = high; _reach(n, _spot[n]) # knees never quite straight
 	_floor = _ground()
 	skel.reset_bone_poses()
 
@@ -97,19 +104,32 @@ func undo() -> void:
 	_saved = []; _saved_at = {}
 
 
+static func _low(h: Node3D) -> float: return minf(h.skel.get_bone_global_pose(h._bone("RightFoot")).origin.y, h.skel.get_bone_global_pose(h._bone("LeftFoot")).origin.y) - 0.105
+
+
 func _load_idle() -> void:
-	var file: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/idle.json"))
-	_length = file.length
-	for v: Array in file.hips: _sway.append(Vector3(v[0], v[1], v[2]) * (hero.THIGH + hero.SHIN))
 	if not _ready_made.has(hero.code):
-		var all := []
-		for f: Dictionary in file.frames:
-			var d := {}
-			for k: String in f: d[k] = Quaternion(f[k][0], f[k][1], f[k][2], f[k][3])
-			d["spine"] = d["mid"]
-			all.append(_locals(d))
-		_ready_made[hero.code] = all
-	_idle = _ready_made[hero.code]
+		var file: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/idle.json"))
+		var all := []; var there := {}; var prefix: String = hero.code + "00t0 "
+		for i in skel.get_bone_count():
+			var n := skel.get_bone_name(i).trim_prefix(prefix)
+			if file.bones.has(n): there[i] = file.bones[n]
+		for f in (file.hips as Array).size():
+			var done := []; var local := {}
+			for i in skel.get_bone_count():
+				var par := skel.get_bone_parent(i); var pg: Quaternion = done[par] if par >= 0 else Quaternion.IDENTITY
+				if there.has(i):
+					var q: Array = there[i][f]
+					done.append((Quaternion(q[0], q[1], q[2], q[3]).normalized() * (hero._rest[i] as Quaternion)).normalized())
+					local[i] = (pg.inverse() * done[i]).normalized()
+				else:
+					local[i] = skel.get_bone_rest(i).basis.orthonormalized().get_rotation_quaternion(); done.append(pg * local[i])
+			var out: Array[Quaternion] = []
+			for b in _bones: out.append(local[b])
+			all.append(out)
+		_ready_made[hero.code] = [all, file.hips, file.length]
+	_idle = _ready_made[hero.code][0]; _length = _ready_made[hero.code][2]
+	for v: Array in _ready_made[hero.code][1]: _sway.append(Vector3(v[0], v[1], v[2]) * (hero.THIGH + hero.SHIN))
 
 
 ## Turns a list of angles into the rotation of every bone.
@@ -157,7 +177,7 @@ func _ground() -> float:
 ## Out of the wide stance and up. His weight goes over one leg, the other heel comes off the ground and steps in, then the same
 ## with the other foot, and he is standing. u: 0 the wide stance, 1 standing.
 func stand(dt: float, u: float) -> void:
-	_clock = fmod(_clock + dt * 0.85, _length)
+	_clock = fmod(_clock + dt, _length)
 	_keep()
 	var at := _clock / _length * _idle.size()
 	var a: Array[Quaternion] = _idle[int(at) % _idle.size()]; var b: Array[Quaternion] = _idle[(int(at) + 1) % _idle.size()]
@@ -193,11 +213,11 @@ func stand(dt: float, u: float) -> void:
 	var over := -1.0 # he only comes up as far as his legs reach, so no foot is pulled along
 	for n: String in _leg:
 		var top := skel.get_bone_global_pose(_leg[n][0]).origin; var knee := skel.get_bone_global_pose(_leg[n][1]).origin; var foot := skel.get_bone_global_pose(_leg[n][2]).origin
-		var most := (top.distance_to(knee) + knee.distance_to(foot)) * 0.993
+		var most := (top.distance_to(knee) + knee.distance_to(foot)) * 0.9995
 		var side: Vector3 = (ends[n] - top - move) * Vector3(1, 0, 1)
 		var high: float = top.y + move.y - ends[n].y - sqrt(maxf(most * most - side.length_squared(), 0.01))
 		over = maxf(over, high)
-	move.y -= 0.008 * log(1.0 + exp(clampf(over / 0.008, -30.0, 30.0)))
+	move.y -= 0.001 * log(1.0 + exp(clampf(over / 0.001, -30.0, 30.0)))
 	var above := skel.get_bone_global_pose(skel.get_bone_parent(hero._hips)).basis
 	skel.set_bone_pose_position(hero._hips, skel.get_bone_pose_position(hero._hips) + above.inverse() * move)
 	for n: String in _leg:
@@ -216,7 +236,7 @@ func _reach(n: String, to: Vector3, tip := 0.0) -> void:
 	var t := skel.get_bone_global_pose(ids[0]); var k := skel.get_bone_global_pose(ids[1]); var f := skel.get_bone_global_pose(ids[2])
 	var a := t.origin.distance_to(k.origin); var b := k.origin.distance_to(f.origin)
 	var way := to - t.origin
-	var d := clampf(way.length(), absf(a - b) * 1.05, (a + b) * 0.998)
+	var d := clampf(way.length(), absf(a - b) * 1.05, (a + b) * 0.9995)
 	way = way.normalized()
 	var pole := k.origin - t.origin
 	pole = (pole - way * pole.dot(way)).normalized()

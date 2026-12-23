@@ -29,10 +29,12 @@ func _ready() -> void:
 		row.append(await big(to + Vector3(0.8, 0.2, 3.4), to, 1.0)); strip([row], "cloth_same")
 		for mi in rig.cloth.mat_on: for m in mi.mesh.get_surface_count(): mi.set_surface_override_material(m, null)
 		rig.cloth = null; rig.cloth = preload("res://scripts/cloth.gd").new(rig)
-		for k in 2: # big ones, in a sprint on land
-			p.place(Vector3(14, 3.4, 60), 0); main.cam.yaw = PI; main.cam.snap(); keys(["fwd", "sprint"]); await ticks(90)
+		for k in 4: # big ones: two in a sprint on land, two standing
+			keys([]); p.place(Vector3(14, 3.4, 60), 0); main.cam.yaw = PI; main.cam.snap(); p.facing = PI
+			if k < 2: keys(["fwd", "sprint"])
+			await ticks(80 if k < 2 else 560)
 			var at: Vector3 = p.shown + Vector3.UP * 0.9; var v := Basis(Vector3.UP, p.facing)
-			Engine.time_scale = 0.001; at += rig.global_position - p.shown; c.fov = 34; c.global_position = at + v * ([Vector3(2.4, 0.2, 0.5), Vector3(-1.0, 0.6, 2.3)][k]); c.look_at(at); c.make_current(); await RenderingServer.frame_post_draw
+			Engine.time_scale = 0.001; at += rig.global_position - p.shown; c.fov = 34; c.global_position = at + v * ([Vector3(2.4, 0.2, -0.2), Vector3(-1.0, 0.6, 2.3), Vector3(-1.1, 0.1, -2.6), Vector3(2.8, 0.1, 0)][k]); c.look_at(at); c.make_current(); await RenderingServer.frame_post_draw
 			var im := get_viewport().get_texture().get_image(); im.convert(Image.FORMAT_RGB8); im.save_jpg(ProjectSettings.globalize_path("res://../test_shots/cloth_big%d.jpg" % k), 0.93); Engine.time_scale = 1.0
 	check("fabric moves with his speed", most.get("cloth sprint", 0.0) > most.get("cloth still", 0.0) + 3.0 and most.get("cloth sprint", 0.0) < 60.0, str(most))
 	check("the ripples are on", rig.cloth != null and not rig.cloth.mat_on.is_empty(), "")

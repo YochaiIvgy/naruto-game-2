@@ -426,7 +426,7 @@ func _play_motion(clip: String, dt: float) -> void:
 	if at >= 0.0: _clips.seek(clampf(at, 0.001, _clips.current_animation_length - 0.001), true)
 	else: _clips.advance(dt * rate)
 	if clip == "jmp0": _fly_pose(dt, fresh)
-	if poses and calm > 0.0: poses.stand(dt, calm)
+	if poses and calm > 0.0 and not poses.upright: poses.stand(dt, calm)
 	if poses and _soar_w > 0.01 and (wind and state == "perch" or state in ["leap", "fall", "dive", "jump"]): poses.soar(dt, vy, wind, _soar_w)
 	if state in ["hop", "swoop", "kick"]: _zip_pose(clip)
 	_was_state = state

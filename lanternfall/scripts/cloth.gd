@@ -8,23 +8,34 @@ var mat_on: Array[MeshInstance3D] = []
 var _beat := 0.0
 var _life := 0.0
 var _flow := Vector3.ZERO
+var _pull := Vector3.ZERO     # the cloth has weight: it swings past and settles
+var _hero: Node3D
+var _limbs := []
+var _bent := Vector4.ZERO
 
 
 func _init(hero: Node3D) -> void:
+	_hero = hero
+	for n: String in ["RightArm RightForeArm", "LeftArm LeftForeArm", "RightUpLeg RightLeg", "LeftUpLeg LeftLeg"]:
+		var a: int = hero._bone(n.split(" ")[0]); var b: int = hero._bone(n.split(" ")[1])
+		_limbs.append([a, b, hero.skel.get_bone_global_rest(a).basis.orthonormalized().get_rotation_quaternion().inverse() * hero.skel.get_bone_global_rest(b).basis.orthonormalized().get_rotation_quaternion()])
 	for mi: MeshInstance3D in hero._model.find_children("*", "MeshInstance3D", true, false):
 		if not mi.name.to_lower().ends_with("body"): continue
 		for s in mi.mesh.get_surface_count():
 			var m := mi.get_active_material(s) as BaseMaterial3D
 			if m == null or not m.resource_name.ends_with("body1") or m.albedo_texture == null: continue
 			var key: String = "%s%s%d" % [hero.code, mi.name, s]
-			if not _made.has(key): _made[key] = [_weave(mi, s, m, hero.skel), _dye(m)]
+			if not _made.has(key): _made[key] = [_weave(mi, s, m, hero.skel), _dye(m, hero)]
 			mi.mesh = _made[key][0]; mi.set_surface_override_material(s, _made[key][1]); mat_on.append(mi)
 			break
 
 
-func _dye(m: BaseMaterial3D) -> ShaderMaterial:
+func _dye(m: BaseMaterial3D, hero: Node3D) -> ShaderMaterial:
 	var out := ShaderMaterial.new(); out.shader = load("res://shaders/cloth.gdshader"); out.resource_name = m.resource_name
 	for k: Array in [["tex", m.albedo_texture], ["tint", m.albedo_color], ["rough", m.roughness], ["shine", m.metallic_specular], ["metal", m.metallic]]: out.set_shader_parameter(k[0], k[1])
+	var joints := PackedVector3Array()
+	for l: Array in _limbs: joints.append(hero.skel.get_bone_global_rest(l[1]).origin)
+	out.set_shader_parameter("joints", joints)
 	return out
 
 
@@ -76,6 +87,15 @@ func step(dt: float, speed: Vector3, skel: Skeleton3D) -> void:
 	_life = lerpf(_life, goal, 1.0 - exp(-dt * (9.0 if goal > _life else 3.5))) # the folds die down slowly
 	_beat = fmod(_beat + dt * (1.6 + minf(fast, 34.0) * 1.15), TAU * 100.0)
 	var to := skel.global_basis.orthonormalized().inverse() * (-speed / maxf(fast, 6.0))
-	_flow = _flow.lerp(to, 1.0 - exp(-dt * 12.0))
+	var left := minf(dt, 0.05)
+	while left > 0.0:
+		var h := minf(left, 1.0 / 120.0); left -= h
+		_pull += ((to - _flow) * 210.0 - _pull * 13.0) * h; _flow += _pull * h
+	var bent := Vector4.ZERO
+	for i in 4:
+		var l: Array = _limbs[i]; var straight: Quaternion = l[2]
+		var now := skel.get_bone_global_pose(l[0]).basis.orthonormalized().get_rotation_quaternion().inverse() * skel.get_bone_global_pose(l[1]).basis.orthonormalized().get_rotation_quaternion()
+		bent[i] = smoothstep(0.25, 1.9, now.angle_to(straight))
+	_bent = _bent.lerp(bent, 1.0 - exp(-dt * 22.0))
 	for mi in mat_on:
-		mi.set_instance_shader_parameter("flow", _flow); mi.set_instance_shader_parameter("beat", _beat); mi.set_instance_shader_parameter("life", _life)
+		mi.set_instance_shader_parameter("flow", _flow); mi.set_instance_shader_parameter("beat", _beat); mi.set_instance_shader_parameter("life", _life); mi.set_instance_shader_parameter("bent", _bent)
