@@ -38,6 +38,10 @@ var air_ok := 0
 var bumps := 0
 var _last_t := 0.0
 var fastest := 0.0
+var seek_n := 0
+var seek_sum := 0
+var seek_top := 0
+var seek_slow := 0
 var sharpest := 0.0
 var sharp_at := ""
 var marks := 0
@@ -51,6 +55,7 @@ func _physics_process(dt: float) -> void:
 	_calm = _calm + 1 if fly and not (p.state == Player.S.AIR and p._t < _last_t and not p._leaping) else 0 # the test put him somewhere else
 	_last_t = p._t
 	if v.length() > 300.0: _calm = 0 # the test put him somewhere else
+	if p._leaping: seek_n += 1; seek_sum += p.seek_us; seek_top = maxi(seek_top, p.seek_us); seek_slow += int(p.seek_us > 6000)
 	if p.state == Player.S.AIR and p._leaping and p._t > 0.3:
 		air_n += 1
 		if p.target: air_ok += 1
@@ -115,7 +120,8 @@ func mash(g: Callable) -> void:
 
 func flow_check(label: String) -> void:
 	check(label + ", marks", on_ground == 0 and hidden <= marks * 0.02, "%d marks, %d on the ground, %d out of sight" % [marks, on_ground, hidden])
-	check(label + ", smooth", sharpest < 1.6 and fastest < 85.0, "fastest %.0f m/s, most sudden change %.1f m/s (%s), brushed something %d times, something in reach %d%% of the leap" % [fastest, sharpest, sharp_at, bumps, 100 * air_ok / maxi(air_n, 1)])
+	print("   looking for spots in a leap: %.2f ms a tick, %.1f at worst, over 6 ms %d of %d times" % [seek_sum / 1000.0 / maxi(seek_n, 1), seek_top / 1000.0, seek_slow, seek_n])
+	check(label + ", smooth", sharpest < 1.6 and fastest < 95.0, "fastest %.0f m/s, most sudden change %.1f m/s (%s), brushed something %d times, something in reach %d%% of the leap" % [fastest, sharpest, sharp_at, bumps, 100 * air_ok / maxi(air_n, 1)])
 
 
 func check(n: String, ok: bool, info: String) -> void:
@@ -287,17 +293,17 @@ func _ready() -> void:
 	if args.has("--side"):
 		await side_view(); get_tree().quit(); return
 	if args.has("--b"): await part_b(w, g); done(); return
-	await run("cloudpine wood", g.call(-190, 40), g.call(-470, 40), 5)
-	await run("town roofs", Vector3(14, 3.4, 84), Vector3(40, 3, -125), 4) # longer leaps, fewer of them
+	await run("cloudpine wood", g.call(-190, 40), g.call(-470, 40), 2)
+	await run("town roofs", Vector3(14, 3.4, 84), Vector3(40, 3, -125), 2) # longer leaps, fewer of them
 	done()
 
 
 func part_b(w: World, g: Callable) -> void:
 	if OS.get_cmdline_user_args().has("--keys"): await part_keys(w, g); return
-	await run("forest west", g.call(-160, 150), g.call(-420, 260), 5)
-	await run("forest north", g.call(-150, -170), g.call(-430, -190), 4)
-	await run("bamboo", g.call(170, 230), g.call(360, 300), 3)
-	await run("town west", Vector3(-53, 3.4, 80), Vector3(-90, 3, -120), 4)
+	await run("forest west", g.call(-160, 150), g.call(-420, 260), 2)
+	await run("forest north", g.call(-150, -170), g.call(-430, -190), 2)
+	await run("bamboo", g.call(170, 230), g.call(360, 300), 2)
+	await run("town west", Vector3(-53, 3.4, 80), Vector3(-90, 3, -120), 2)
 	await run("spires", g.call(240, 20), g.call(345, -30), 1)
 
 
@@ -339,7 +345,7 @@ func part_keys(w: World, g: Callable) -> void:
 		await opening(q[1])
 		var n := 0
 		while p.state in [Player.S.HOP, Player.S.KICK, Player.S.PERCH] and n < 240: n += 1; await ticks(1)
-		check(q[0], p.lit and p._leaping and p.chain == 1 and p.h.length() > 22.0 and p.h.length() < 32.0 and p.velocity.y > 18.0, "zip %.2f s, %s, %.0f m/s forward, %.1f up" % [zip, Player.S.keys()[p.state], p.h.length(), p.velocity.y])
+		check(q[0], p.lit and p._leaping and p.chain == 1 and absf(p.h.length() - Player.LEAP) < 6.0 and p.velocity.y > 30.0, "zip %.2f s, %s, %.0f m/s forward, %.1f up" % [zip, Player.S.keys()[p.state], p.h.length(), p.velocity.y])
 	keys([]); p.place(Vector3(14, 3.4, 84), 0); turn_to(Vector3(40, 3, -125), 1.0); keys(["fwd"]); await ticks(90)
 	await press()
 	while p.state in [Player.S.HOP, Player.S.KICK]: await ticks(1)

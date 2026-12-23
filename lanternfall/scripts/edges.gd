@@ -54,13 +54,13 @@ func step(p: Vector3, look: Vector3, dt: float) -> void:
 func _choose(p: Vector3, look: Vector3) -> bool:
 	var best := 1e9
 	var c := Vector2i(floori(p.x / CELL), floori(p.z / CELL))
-	var ahead := Vector2(look.x, look.z).normalized() * 24.0 + Vector2(p.x, p.z)
-	for x in range(-3, 4):
-		for z in range(-3, 4):
+	var ahead := Vector2(look.x, look.z).normalized() * 34.0 + Vector2(p.x, p.z)
+	for x in range(-4, 5):
+		for z in range(-4, 5):
 			var k := c + Vector2i(x, z)
 			if found.has(k): continue
 			var d := ((Vector2(k) + Vector2(0.5, 0.5)) * CELL).distance_to(ahead)
-			if d < best and d < 66.0: best = d; _now = k
+			if d < best and d < 88.0: best = d; _now = k
 	if best > 1e8: return false
 	_row = 0
 	_tops.resize(SIDE * SIDE)

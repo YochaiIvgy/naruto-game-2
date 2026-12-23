@@ -3,6 +3,7 @@ extends Node3D
 ## Builds the whole map in code: terrain, water, the town of Mizuakari and the wilds around it.
 
 const SIZE := 1200.0
+const CELL := 24.0               # patches the landing spots are kept in
 const N := 400
 const STEP := SIZE / N
 const LAKE := Vector2(0, 215)

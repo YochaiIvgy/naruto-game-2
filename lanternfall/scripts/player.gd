@@ -56,7 +56,7 @@ var _since_land := 9.0
 # Chain jump: Q zips to the marked spot and holds there. E, on the way or any time on the spot, launches off it.
 # From then on E in the air touches the next marked spot and launches straight off that. Anywhere else E is a dash.
 const HOP_RANGE := 38.0
-const LEAP_RANGE := 68.0          # in a leap he comes down much further ahead
+const LEAP_RANGE := 92.0          # in a leap he comes down much further ahead
 const HOP_CONE := 0.60           # how far from the middle of the view a spot can be, radians
 const HOP_SPEED := 56.0
 const LOAD := 0.07              # shortest time spent loading the legs
@@ -69,9 +69,9 @@ const GRACE := 0.80              # a lit chain survives brushing something this 
 const DIVE := 64.0
 const TOUCHES := 12               # only a safety stop: the terrain decides how many there are
 const KICK := 0.045              # time spent on the surface he kicks off
-const LEAP := 44.0               # nearly as fast as Q. E is a leap: forward and up, a hang at the top, then down
-const LEAP_UP := 30.0
-const LEAP_GRAV := 46.0         # quick up, quick down: the same height as a slow leap, in less time
+const LEAP := 48.0               # nearly as fast as Q. E is a leap: forward and up, a hang at the top, then down
+const LEAP_UP := 43.0
+const LEAP_GRAV := 46.0         # high, but quick up and quick down, never floating
 var target := []                 # marked spot
 var target_t := 0.0
 var chain := 0
@@ -106,6 +106,7 @@ const HOLD := 0.14               # shorter than this is a tap
 const HOLD_FULL := 0.70
 var charge := 0.0                # 0 a tap, 1 fully loaded
 var _held := 0.0
+var seek_us := 0                 # what looking for spots cost this tick
 var _holding := false            # E has been down since a press that has not launched yet
 var _over_t := -1
 var _over_eye := Vector3.ZERO
@@ -179,9 +180,15 @@ func _physics_process(dt: float) -> void:
 	if _touch_t > GRACE: lit = false; chain = 0
 	if not locked and Input.is_action_just_pressed("launch"): _launch_buf = 0.35 if lit and state == S.AIR else 0.18
 	_load_up(dt)
+	var began := Time.get_ticks_usec()
 	_seek(dt)
+	seek_us = Time.get_ticks_usec() - began
 	if _holding and lit and state == S.AIR: _launch_buf = maxf(_launch_buf, 0.03) # held in the air: the first spot that comes into reach
-	if _launch_buf > 0.0: _use_launch()
+	if _launch_buf > 0.0:
+		_use_launch()
+		if _launch_buf > 0.0 and target.is_empty() and _seek_t <= 0.0 and lit and state == S.AIR: # that mark had just gone: take the next one in the same breath
+			_seek(0.0)
+			if target: _use_launch()
 	if (_hop_buf > 0.0 or _launch_buf > 0.0) and target.is_empty() and _old_target and target_t < 0.20 and state in [S.AIR, S.GROUND, S.PERCH] and _score(_old_target, true) < 9.0: target = _old_target
 	if state == S.HOP and _arc > 0.0 and _hop_buf > 0.0 and target: _let_go()
 	if state in [S.HOP, S.KICK] and _hop_buf > 0.0:
@@ -314,7 +321,7 @@ func _air(dt: float) -> void:
 	if velocity.y > 0.0: g = GRAV_UP if Input.is_action_pressed("jump") or _t < 0.09 or _flip > 0.0 else GRAV_CUT
 	if _leaping: g = LEAP_GRAV if absf(velocity.y) > 6.0 else 30.0 # one round arc, same way up as down, a touch lighter over the top
 	if absf(velocity.y) < 2.2 and Input.is_action_pressed("jump"): g *= 0.55 # brief hang at the top
-	velocity.y = maxf(velocity.y - g * dt, -56.0 if _leaping else -44.0)
+	velocity.y = maxf(velocity.y - g * dt, -64.0 if _leaping else -44.0)
 	if _wish.length() > 0.05:
 		var cap := maxf(h.length(), (SPRINT * 0.85 if _sprint else RUN) * _wish.length())
 		h = h.move_toward(_wish.normalized() * cap, (50.0 if _leaping else 30.0) * dt)
@@ -583,7 +590,7 @@ func _seek(dt: float) -> void:
 	if edges == null: edges = Edges.new(); edges.world = world; edges.feel = func(a: Vector3, b: Vector3) -> Dictionary: return _ray(a, b, 1)
 	edges.step(global_position, _look(), dt)
 	if _seek_t > 0.0: return
-	_seek_t = 0.04
+	_seek_t = 0.05 if _leaping else 0.04
 	if locked or state == S.SWIM or (_through and state == S.PERCH):
 		target = []; return
 	if state in [S.HOP, S.KICK] and _next: return # already chosen
@@ -592,9 +599,21 @@ func _seek(dt: float) -> void:
 	var lens: Vector3 = cam.cam.global_position
 	var ray := _look()
 	var far := _range() + 6.0; far *= far
-	for q: Array in world.perches_near(eye, _range() + 6.0) + edges.near(eye, _range()):
+	var arc := _in_flow() and state in [S.AIR, S.HOP] # what his arc can never come down on is not worth a look
+	var fly := velocity if state == S.HOP else Vector3(h.x, velocity.y, h.z)
+	var run := Vector2(fly.x, fly.z)
+	var pace := run.length()
+	for q: Array in _spots(eye, _range() + 6.0, ray):
+		if arc:
+			var to: Vector3 = q[0] - global_position
+			var gone := Vector2(to.x, to.z)
+			if gone.dot(run) <= 0.0 or pace < 8.0: continue
+			var time := gone.length() / pace
+			var g := 2.0 * (fly.y * time - to.y) / maxf(time * time, 0.001)
+			if g < 11.0 or g > 170.0: continue
 		var line: Vector3 = q[0] - lens
-		if line.dot(ray) < 0.0 or line.length_squared() > far * 1.4: continue
+		var away := line.length_squared()
+		if away > far * 1.4 or line.dot(ray) < 0.0: continue
 		if line.dot(ray) < line.length() * (0.45 if _leaping else 0.5): continue # far outside the view
 		var v := _score(q)
 		if v < 9.0: best.append([v, q])
@@ -630,6 +649,26 @@ func _seek(dt: float) -> void:
 	target = []
 
 
+## The spots in the patches in front of him. Far away one in three is plenty.
+func _spots(p: Vector3, reach: float, look: Vector3) -> Array:
+	var out := []
+	var side := World.CELL
+	var way := Vector2(look.x, look.z).normalized()
+	for x in range(floori((p.x - reach) / side), floori((p.x + reach) / side) + 1):
+		for z in range(floori((p.z - reach) / side), floori((p.z + reach) / side) + 1):
+			var to := Vector2((x + 0.5) * side - p.x, (z + 0.5) * side - p.z)
+			var l := to.length()
+			if l > reach + side * 0.71 or (l > side * 1.3 and to.dot(way) < (l * 0.3 if l > side * 2.5 else 0.0)): continue
+			var k := Vector2i(x, z)
+			for from: Dictionary in [world.perches, edges.found, world.extras]:
+				var here: Array = from.get(k, [])
+				if l < side * 2.2: out.append_array(here)
+				else:
+					for i in range(0, here.size(), 3): out.append(here[i])
+	if target and not is_same(target, _aimed): out.append(target)
+	return out
+
+
 ## On the way to a spot, the next one is looked for from where he will land.
 func _seek_from() -> Vector3:
 	if state == S.HOP and _arc > 0.0: return global_position
@@ -657,7 +696,7 @@ func _score(q: Array, was_marked := false) -> float:
 	if _leaping and state == S.AIR: # the best spot is the one the arc comes down on: ahead of him and below
 		var to: Vector3 = q[0] - global_position
 		var gone := (to * Vector3(1, 0, 1)).length()
-		want = absf(gone - _comes_down(to.y)) / 42.0 + maxf(to.y - maxf(velocity.y, 0.0) * velocity.y / 86.0 + 2.0, 0.0) * 0.06
+		want = absf(gone - _comes_down(to.y)) / 55.0 + maxf(to.y - maxf(velocity.y, 0.0) * velocity.y / 86.0 + 2.0, 0.0) * 0.06
 	return ang / 0.22 + want * (0.55 if _leaping else 0.30) - (0.12 if held else 0.0) + (1.0 if d < 9.0 and state != S.AIR else 0.0) + (1.2 if q[3] == 2 else 0.0) # where he looks decides, distance only settles a tie
 
 
@@ -1120,7 +1159,7 @@ func _throw(b: Vector3, air: bool, a := global_position, slack := 1.0, sure := f
 	var ways := []
 	for s: float in ([1.0, 1.07, 0.93, 1.14, 0.86, 1.21, 0.79, 0.73] if air else [44.0, 38.0, 50.0, 31.0, 56.0, 24.0]):
 		var time := far / (run.length() * s if air else s)
-		if time > (2.2 if sure else 1.9) or (time < 0.18 and not sure): continue
+		if time > (3.0 if sure else 2.7) or (time < 0.18 and not sure): continue
 		var start := now if air else flat / time + Vector3.UP * clampf(to.y / time + 23.0 * time, 9.0, 42.0)
 		var g := 2.0 * (start.y * time - to.y) / (time * time)
 		var pull := 2.0 * (flat - start * Vector3(1, 0, 1) * time) / (time * time)
@@ -1335,7 +1374,7 @@ func _leap() -> void:
 	if _perch[1] == World.P.TRUNK and d.dot(_n) < 0.25: d = (d - _n * d.dot(_n) + _n * 0.25).normalized()
 	chain += 1
 	var k := mini(chain - 1, 5)
-	var up := clampf(LEAP_UP + (cam.pitch + 0.16) * 14.0, 26.0, 36.0)
+	var up := clampf(LEAP_UP + (cam.pitch + 0.16) * 14.0, 38.0, 50.0)
 	d = _clear_dir(d, up)
 	_hop_buf = 0.0; _launch_buf = 0.0; _through = false
 	var big := charge * charge * (3.0 - 2.0 * charge)
