@@ -21,6 +21,12 @@ const TREE := [
 	{"lR": Vector3(-10, 0, -8), "c": Vector3(4, 0, 0)},
 	{"aR": Vector3(4, 16, 0), "aL": Vector3(4, 16, 0), "lL": Vector3(-6, 3, 8)},
 	{"c": Vector3(-6, 0, 0), "h": Vector3(7, 0, 0), "lL": Vector3(8, 0, 22), "lR": Vector3(6, 0, 14)}]
+## The long E, both legs together: the same on both sides, so it always stays one straight line.
+const BOTH := [
+	{"aR": Vector3(0, 6, 0), "aL": Vector3(0, 6, 0)},
+	{"aR": Vector3(-10, -6, 0), "aL": Vector3(-10, -6, 0), "c": Vector3(-5, 0, 0)},
+	{"aR": Vector3(8, 18, 0), "aL": Vector3(8, 18, 0), "c": Vector3(4, 0, 0)},
+	{"aR": Vector3(-4, 10, 12), "aL": Vector3(-4, 10, 12), "h": Vector3(6, 0, 0)}]
 const IDLE := [
 	{"m": Vector3(0.035, -0.008, 0), "b": Vector3(0, 0, 2.5), "c": Vector3(0, 0, -5), "h": Vector3(0, 0, 3)},
 	{"h": Vector3(3, 26, 0), "c": Vector3(0, 7, 0)},
@@ -45,7 +51,7 @@ const LAND := [
 	{"m": Vector3(0, -0.09, 0), "c": Vector3(-13, 0, 0), "h": Vector3(16, 0, 0), "aL": Vector3(-34, 24, -10), "hand": Vector3.ONE}]
 #             flavours, strength, how fast it settles in, new one after (from, to) seconds, feet stay planted, legs may change, how far he looks round
 const MOVES := {
-	"idle": [IDLE, 1.0, 2.4, Vector2(2.2, 5.0), true, 1.0], "move": [[], 0.0, 3.0, Vector2(1.1, 2.6), true, 0.55], "swim": [[], 0.0, 3.0, Vector2(2, 4), false, 0.4],
+	"idle": [IDLE, 1.0, 2.4, Vector2(2.2, 5.0), true, 1.0], "move": [[], 0.0, 3.0, Vector2(1.1, 2.6), true, 0.85], "swim": [[], 0.0, 3.0, Vector2(2, 4), false, 0.4],
 	"jump": [AIR, 1.0, 11.0, Vector2(9, 9), false, 0.4], "fall": [AIR, 0.9, 6.0, Vector2(0.9, 1.7), false, 0.5], "dive": [AIR, 0.4, 5.0, Vector2(1.0, 2.0), false, 0.3],
 	"leap": [AIR, 0.9, 8.0, Vector2(9, 9), false, 0.3], "hop": [[], 0.0, 10.0, Vector2(9, 9), false, 0.0], "swoop": [[], 0.0, 10.0, Vector2(9, 9), false, 0.0],
 	"wallrun": [[], 0.0, 6.0, Vector2(0.7, 1.5), false, 0.5], "climb": [[], 0.0, 5.0, Vector2(0.8, 1.6), false, 0.2], "cling": [PERCH, 0.6, 3.0, Vector2(1.5, 3.0), false, 0.8],
@@ -83,6 +89,7 @@ var _old: Array[Quaternion] = []; var _shown: Array[Quaternion] = []
 var _old_hips := Vector3.ZERO; var _shown_hips := Vector3.ZERO
 var _melt := 1.0; var _melt_len := 0.1
 var _legs := {}
+var _lead := 0.0
 var _soles := {"R": Vector3.ZERO, "L": Vector3.ZERO} # where his feet are, in his own space
 var _plant := {}               # where they came down
 var _down_t := 9.0; var _drop := 0.5; var _fell := 0.0
@@ -130,6 +137,11 @@ func _under(b: int, side: String) -> bool:
 		if b == _id["leg" + side]: return true
 		b = skel.get_bone_parent(b)
 	return false
+
+
+func is_arm(b: int) -> bool:
+	if _slow.is_empty(): for i in _bones: _slow[i] = _is_arm(i)
+	return _slow.get(b, false)
 
 
 func _is_arm(b: int) -> bool:
@@ -199,7 +211,9 @@ func _choose(dt: float) -> void:
 	elif _left <= 0.0:
 		_left = _rng.randf_range(move[3].x, move[3].y)
 		var tree: bool = s in ["leap", "fall", "dive"] and hero._open < 0.5
-		var got := _pick(TREE if tree else move[0], "tree" if tree else s, 0 if tree else int(hero.mirror) if s == "perch" else -1)
+		var two: bool = s in ["leap", "fall", "dive"] and hero.pair > 0.5
+		if two: tree = true
+		var got := _pick(BOTH if two else (TREE if tree else move[0]), "both" if two else ("tree" if tree else s), 0 if tree else int(hero.mirror) if s == "perch" else -1)
 		for k: String in SLOTS: _goal[k] = got.get(k, Vector3.ZERO) * float(move[1])
 	if off:
 		for k: String in SLOTS: _goal[k] = Vector3.ZERO
@@ -221,8 +235,22 @@ func _choose(dt: float) -> void:
 	_touch = lerpf(_touch, 1.0 if s == "wallrun" and _touching and not off else 0.0, 1.0 - exp(-dt * 13.0))
 
 
+## The long E: both feet side by side. Stretched out behind him taking off, knees up over the top, reaching ahead to land.
+func _both_legs() -> void:
+	var u: float = hero.arc_u
+	var flat := Vector2(-0.655, 0.20).lerp(Vector2(-0.64, 0.24), smoothstep(0.0, 0.5, u))
+	var knees := Vector2(-0.655, 0.20).lerp(Vector2(-0.40, 0.13), smoothstep(0.10, 0.5, u))
+	var at := flat.lerp(knees, 0.25 + 0.75 * hero.tuck).lerp(Vector2(-0.60, -0.24), smoothstep(0.52, 0.97, u))
+	var hip: Vector3 = _to_body * _at["body"] * _unit
+	for n: String in ["R", "L"]:
+		var side := 1.0 if n == "R" else -1.0
+		var to := hip + Vector3(side * 0.095, at.x, at.y + side * 0.025)
+		_put("leg" + n, "shin" + n, "foot" + n, _to_body.inverse() * to / _unit, hero.pair, -1.0)
+
+
 ## Legs belong together in the air: no foot far out to the side. On a touch the knee gives and the foot is right under him.
 func _tidy(s: String) -> void:
+	if s in ["leap", "fall", "dive"] and hero.pair > 0.02: _both_legs()
 	var up := _to_body.inverse() * Vector3.UP / _unit
 	for n: String in ["R", "L"]:
 		var side := 1.0 if n == "R" else -1.0
@@ -430,10 +458,21 @@ func pose(dt: float, clip: bool) -> void:
 		var deep := smoothstep(0.0, 0.07, _down_t) * (1.0 - smoothstep(0.10, 0.40, _down_t)) * _drop
 		v["m"] += Vector3(0, -0.17, -0.05) * deep; v["c"].x -= 20.0 * deep; v["h"].x += 14.0 * deep
 	# hills: into the slope going up, sitting back going down, soles flat on it
-	var hill: Vector2 = hero.slope if clip and s in ["idle", "move", "skid"] and not off else Vector2.ZERO
+	var hill: Vector2 = hero.ground if clip and s in ["idle", "move", "skid"] and not off else Vector2.ZERO
 	if hill.length() < 0.03: hill = Vector2.ZERO
 	v["m"].y -= hill.length() * 0.13
-	if s == "move": v["c"].x -= clampf(hill.y * 22.0, -14.0, 12.0); v["h"].x += clampf(hill.y * 22.0, -14.0, 12.0) * 0.8
+	if s == "move":
+		v["c"].x -= clampf(hill.y * 22.0, -14.0, 12.0); v["h"].x += clampf(hill.y * 22.0, -14.0, 12.0) * 0.8
+		var pitched: float = rad_to_deg(hero._hill.get_euler().x) # down a steep hill: chest and head stay up, he looks where he goes
+		v["c"].x -= pitched * 0.28; v["h"].x -= pitched * 0.42
+		# turning: the head goes first, the shoulders follow, then all of him leans in. The inside arm dips, the outside one lifts.
+		var lead: float = clampf(hero.swing * 0.16 + hero.turn * 0.16, -1.0, 1.0)
+		_lead = lerpf(_lead, lead, 1.0 - exp(-dt * 12.0))
+		var lean: float = hero.lean_in
+		v["h"] += Vector3(0, 16.0 * _lead, -11.0 * lean)
+		v["c"] += Vector3(-4.0 * absf(lean), 11.0 * _lead, 5.0 * lean)
+		v["aL"] += Vector3(-6.0 * lean, -13.0 * lean, 0); v["aR"] += Vector3(6.0 * lean, 13.0 * lean, 0)
+	else: _lead = 0.0
 	# the crouch on a spot: his own stance, lower and with the feet closer together
 	var low: bool = clip and s in ["perch", "trunk"]
 	_crouch = lerpf(_crouch, 1.0 if low and hero.state_t >= 0.20 else 0.0, 1.0 - exp(-dt * (9.0 if low else 25.0)))
@@ -448,6 +487,8 @@ func pose(dt: float, clip: bool) -> void:
 		var all := sin(PI * clampf(hero.step_u, 0.0, 1.0))
 		v["m"].y += 0.11 * all; v["b"].z += hero.step_dir * (b - a) * 5.0; v["c"].x += 7.0 * all; v["c"].y += hero.step_dir * 12.0 * all
 		for n: String in ["aR", "aL"]: v[n] += Vector3(0, 34.0, -22.0) * all
+	if hero.pair > 0.0 and s in ["leap", "fall", "dive"]: # he looks where he is going, not at the ground
+		v["h"].x += 24.0 * hero.pair; v["c"].x += 9.0 * hero.pair
 	if s in CLIMBING or planted:
 		v["lR"] = Vector3.ZERO; v["lL"] = Vector3.ZERO
 	if not planted: v["m"] = Vector3.ZERO

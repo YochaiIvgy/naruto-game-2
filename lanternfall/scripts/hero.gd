@@ -31,6 +31,14 @@ var _out := 0.0
 var _bank := 0.0
 var _zip := 0.0
 var _air_t := 0.1
+var _bank_v := 0.0             # the lean is a spring: goes in, comes back a touch past upright, settles
+var lean_in := 0.0             # -1 to 1: how far he leans into a turn, for his arms and shoulders
+var _hill := Quaternion.IDENTITY # his whole body turned with a steep hill
+var ground := Vector2.ZERO     # what is left of the slope for his feet
+var pair := 0.0                # 1: this leap is with both legs together
+var tuck := 0.5                # how far the knees come up on top of it
+var arc_u := 0.0               # 0 taking off, 1 coming down
+var _new_leap := false
 var _off := 0.0; var _in := 0.0 # how much he still pushes off, and how much he already reaches
 var _v0 := 15.0                # how fast he went up when this flight began
 var _held_for := 1.0           # 0 = the tree jump: leaning into it, arms back, one long stride. 1 = the open jump
@@ -281,6 +289,9 @@ func _moment(dt: float) -> float:
 func whole_arc() -> bool: return _clips != null
 
 
+func fresh_leap() -> void: _new_leap = true
+
+
 ## Shows one moment of a clip, mixed into what he shows now.
 func _add(clip: String, t: float, much: float) -> void:
 	if much < 0.01: return
@@ -319,22 +330,32 @@ func _zip_pose(clip: String) -> void:
 ## the legs over the top, reaches ahead coming down. The longer E was held the more it opens up into the jump, and coming
 ## down fast he always dives with his arms back.
 func _fly_pose(dt: float, fresh: bool) -> void:
-	if state == "leap": _held_for = clampf(load_up, 0.0, 1.0)
+	if _new_leap and state == "leap": # both legs when he goes for height: a long E, or a short one that has to go steeply up
+		_new_leap = false
+		var steep := rad_to_deg(atan2(vy, maxf(Vector2(world_vel.x, world_vel.z).length(), 4.0)))
+		pair = maxf(smoothstep(0.10, 0.45, load_up), smoothstep(49.0, 56.0, steep))
+		tuck = vary._rng.randf()
+	elif fresh and state != "leap": pair = 0.0
+	if state == "leap": _held_for = pair
 	elif state in ["jump", "flip", "vault"] or fresh: _held_for = 1.0
 	if fresh or _was_state != "leap" and state == "leap": _v0 = maxf(vy, 12.0)
-	var to := _held_for * (1.0 - 0.8 * smoothstep(9.0, 30.0, -vy))
+	var to := _held_for * (1.0 - 0.8 * smoothstep(9.0, 30.0, -vy) * (1.0 if pair <= 0.0 else 0.0))
 	_open = to if fresh else lerpf(_open, to, 1.0 - exp(-dt * 9.0))
 	var down := 1.0 - smoothstep(0.03, 0.30, near) # the last moment before he comes down: the front leg goes for the spot
-	if _open > 0.985 and down <= 0.0: return
+	if _open > 0.985 and down <= 0.0 and pair <= 0.0: return
 	var bones: Array[int] = vary._bones
 	var jump: Array[Quaternion] = []
+	if pair > 0.0: _clips.seek(0.105, true) # straight, not open
 	for b in bones: jump.append(skel.get_bone_pose_rotation(b))
 	var hips := skel.get_bone_pose_position(_hips)
 	var u := smoothstep(0.0, 1.0, clampf((_v0 - vy) / (2.0 * _v0), 0.0, 1.0))
+	arc_u = maxf(u, down)
 	_clips.play("movement/run1", 0.0); _clips.seek(lerpf(0.004 + 0.205 * u, 0.236, down), true)
+	if pair > 0.0: # the arms stay back, as in the run
+		for i in bones.size(): if vary.is_arm(bones[i]): jump[i] = skel.get_bone_pose_rotation(bones[i])
 	for i in bones.size(): skel.set_bone_pose_rotation(bones[i], skel.get_bone_pose_rotation(bones[i]).slerp(jump[i], _open))
 	skel.set_bone_pose_position(_hips, skel.get_bone_pose_position(_hips).lerp(hips, _open))
-	if down * _held_for > 0.01: # after a big jump both legs come down, nearly side by side
+	if down * _held_for > 0.01 and pair <= 0.0: # after a big jump both legs come down, nearly side by side
 		var now: Array[Quaternion] = []
 		for b in bones: now.append(skel.get_bone_pose_rotation(b))
 		var at := skel.get_bone_pose_position(_hips)
@@ -380,6 +401,7 @@ func _play_motion(clip: String, dt: float) -> void:
 	if clip == "jmp0": _fly_pose(dt, fresh)
 	if state in ["hop", "swoop", "kick"]: _zip_pose(clip)
 	_was_state = state
+	_face_hill(dt)
 	vary.source(dt, state + ":" + clip, _melt(vary.playing, clip), true)
 	# Removing Storm root travel also removes crouch height. Restore sole contact.
 	var lift := 0.0
@@ -392,6 +414,23 @@ func _play_motion(clip: String, dt: float) -> void:
 		if clip == "run1": lift = minf(lift, 0.13)
 	vary.pose(dt, true)
 	_lean(dt, -lift)
+
+
+## A steep hill turns his whole body with it, the way a wall does, and only what is left goes to his feet.
+func _face_hill(dt: float) -> void:
+	var goal := Quaternion.IDENTITY
+	var normal := Vector3(-slope.x, 1.0, slope.y).normalized()
+	if state in ["move", "idle", "skid"] and slope.length() > 0.05:
+		var much := smoothstep(0.20, 1.10, slope.length()) * (lerpf(0.62, 0.74, clampf(-slope.y, 0.0, 1.0)) if state == "move" else 0.25)
+		goal = Quaternion.IDENTITY.slerp(Quaternion(Vector3.UP, normal), much)
+	_hill = _hill.slerp(goal, 1.0 - exp(-dt * 13.0))
+	var rest := _hill.inverse() * normal
+	ground = Vector2(-rest.x, rest.z) / maxf(rest.y, 0.3) if state in ["move", "idle", "skid"] else Vector2.ZERO
+
+
+## On a slope the round bottom of what carries him touches beside him, so he stands higher than the ground right below.
+func _sunk() -> float:
+	return 0.32 * (sqrt(1.0 + slope.length_squared()) - 1.0) if state in ["move", "idle", "skid"] else 0.0
 
 
 ## Tips the whole body onto the wall, so the run itself stays the same one.
@@ -410,6 +449,7 @@ func _lean(dt: float, up: float) -> void:
 			var path := rad_to_deg(atan2(vy, maxf(Vector2(world_vel.x, world_vel.z).length(), 6.0)))
 			var open := clampf(-15.0 - vy * 0.45, -30.0, -8.0) if state in ["leap", "dive"] else 0.0
 			goal = Quaternion(Vector3.RIGHT, deg_to_rad(lerpf(clampf(path * 0.55, -30.0, 26.0), open, _open))) # along the curve: up, over, down
+			if pair > 0.0: goal = goal.slerp(Quaternion(Vector3.RIGHT, deg_to_rad(lerpf(-20.0, -32.0, arc_u * 2.0) if arc_u < 0.5 else lerpf(-32.0, -6.0, arc_u * 2.0 - 1.0))), pair)
 			var down := 1.0 - smoothstep(0.03, 0.26, near)
 			if down > 0.0: goal = Quaternion.IDENTITY.slerp(goal, 1.0 - 0.75 * down); goal = Quaternion(Vector3.BACK, deg_to_rad(lean_to * 0.8 * down)) * goal
 		"hop", "swoop":
@@ -419,12 +459,16 @@ func _lean(dt: float, up: float) -> void:
 	_tip = _tip.slerp(goal, f)
 	_out = lerpf(_out, out, f)
 	# leans into a turn, with his feet staying where they are
-	var bank := clampf(turn * 0.085, -0.26, 0.26) * clampf((speed - 3.0) / 6.0, 0.0, 1.0) if state == "move" else 0.0
-	_bank = lerpf(_bank, bank, 1.0 - exp(-dt * 7.0))
-	var into := Quaternion(Vector3.BACK, _bank)
+	var bank := clampf(turn * 0.075 + swing * 0.045, -0.40, 0.40) * clampf((speed - 3.0) / 6.0, 0.0, 1.0) if state == "move" else 0.0
+	for k in 2:
+		_bank_v += ((bank - _bank) * 120.0 - _bank_v * 13.0) * minf(dt, 0.05) * 0.5
+		_bank += _bank_v * minf(dt, 0.05) * 0.5
+	lean_in = clampf(_bank / 0.36, -1.1, 1.1)
+	var into := _hill * Quaternion(Vector3.BACK, _bank)
+	into = into.normalized()
 	var hip := Vector3.UP * HIP_Y
 	_model.quaternion = into * _tip * Quaternion(Vector3.UP, PI)
-	_model.position = into * (hip + _tip * (Vector3(0, up + _out, -0.034) - hip) + Vector3(0, 0, 0.24) * maxf(_tip.x, 0.0) * float(state in ["climb", "cling"]))
+	_model.position = Vector3.DOWN * _sunk() + into * (hip + _tip * (Vector3(0, up + _out, -0.034) - hip) + Vector3(0, 0, 0.24) * maxf(_tip.x, 0.0) * float(state in ["climb", "cling"]))
 
 
 func socket(key: String) -> Vector3:

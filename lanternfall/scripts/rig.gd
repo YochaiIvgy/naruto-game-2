@@ -40,6 +40,7 @@ var reach := 1.0               # the foot that touches next
 var lean_to := 0.0             # how far the next surface is tipped, degrees: walls and trunks
 var near := 9.0                # seconds until a leap comes down
 var zip := 0.0                 # which way this leg of a zip goes off: -1 left, 1 right
+var swing := 0.0               # how fast the camera is being turned, radians a second: he leans and looks into it
 var slope := Vector2.ZERO      # how steeply the ground rises to his right, ahead (metres per metre)
 var step_u := -1.0             # 0..1 while he steps round on the spot
 var step_dir := 1.0            # +1 = to the left
@@ -487,6 +488,10 @@ func _reach(p: Dictionary) -> float:
 		var k := a + deg_to_rad(p.get("shin" + n, Vector3.ZERO).x)
 		best = maxf(best, LEG_DROP + THIGH * cos(a) + SHIN * cos(k))
 	return best + FOOT
+
+
+## A new leap starts here.
+func fresh_leap() -> void: pass
 
 
 ## True when the leap itself also shows how he comes down.

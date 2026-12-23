@@ -153,7 +153,11 @@ func place(p: Vector3, yaw := 0.0) -> void:
 	_go(S.AIR)
 
 
+var _ran_off := false          # in the air only because the ground dropped away under his feet
+var _cam_was := 0.0
+
 func _go(s: int) -> void:
+	_ran_off = false
 	state = s
 	_t = 0.0
 	_leaping = false
@@ -277,7 +281,7 @@ func _ground(dt: float) -> void:
 		if _over_water(): return
 		velocity.y = maxf(get_real_velocity().y, 0.0) * 0.6
 		_peak = global_position.y
-		_go(S.AIR)
+		_go(S.AIR); _ran_off = true
 
 
 func _step_up(dt: float) -> void:
@@ -951,7 +955,7 @@ func _start_hop(through: bool) -> void:
 	else:
 		_route = _weave(global_position, _perch[0], air, Vector3(h.x, velocity.y, h.z), state in [S.GROUND, S.ROLL, S.WATER])
 	if _route: _via = _route.pop_front(); _arc = 0.0
-	if through and not air: rig.load_up = 0.0
+	if through and not air: rig.load_up = 0.0; rig.fresh_leap()
 	if through: sound.play("snap", 0.95 + 0.05 * mini(chain, 5), -9.0)
 	else:
 		sound.play("snap", 0.95 + 0.05 * mini(chain, 5))
@@ -1489,7 +1493,7 @@ func _leap() -> void:
 	_since_land = 0.0
 	_leaps += 1
 	rig.leap_style = 0 # no twisting or flipping on the way
-	rig.load_up = big
+	rig.load_up = big; rig.fresh_leap()
 	sound.play("leap", 0.95 + 0.04 * k - 0.25 * big, 2.0 * big)
 	if k > 0 and sound.music_on: sound.play("chime", [1.0, 1.122, 1.335, 1.498, 1.682, 2.0][k], -11.0)
 	cam.kick(maxf(0.8 if k == 0 else 0.25, 0.9 * big)) # the first one is a burst, after that it flows
@@ -1605,6 +1609,17 @@ var _step_two := false
 
 ## Waiting on a spot he follows the camera like a person: eyes and head first, then the shoulders, and when that is
 ## not enough he steps round on his feet. Everywhere else the body goes where he is going.
+var _under := Vector3.UP
+
+## Over a bump or down a steep hill his feet leave the ground for a moment. That is still running, not falling.
+func _still_running() -> bool:
+	if not _ran_off or state != S.AIR or _t > 1.6 or _flip > 0.0: return false
+	var hit := _ray(shown + Vector3.UP * 0.4, shown - Vector3.UP * 1.1)
+	if hit.is_empty() or hit.normal.y < 0.34: return false
+	_under = hit.normal
+	return true
+
+
 func _turn_body(want: float, dt: float) -> void:
 	var crouched: bool = state == S.PERCH and _perch[1] != World.P.TRUNK and _t > 0.10 and not _through
 	if crouched:
@@ -1629,10 +1644,15 @@ func _turn_body(want: float, dt: float) -> void:
 		_lag *= exp(-dt * 24.0)
 	rig.step_u = _step
 	var rise := Vector2.ZERO
-	if state in [S.GROUND, S.ROLL] and is_on_floor() and get_floor_normal().y > 0.5:
-		var n := get_floor_normal(); var a := facing + _lag
+	var n := Vector3.ZERO
+	if state in [S.GROUND, S.ROLL] and is_on_floor(): n = get_floor_normal()
+	elif _still_running(): n = _under
+	if n.y > 0.33:
+		var a := facing + _lag
 		rise = Vector2(-n.dot(Vector3(cos(a), 0, -sin(a))), -n.dot(Vector3(-sin(a), 0, -cos(a)))) / n.y
-	rig.slope = rig.slope.lerp(rise.limit_length(0.8), 1.0 - exp(-dt * 9.0))
+	rig.slope = rig.slope.lerp(rise.limit_length(1.7), 1.0 - exp(-dt * 11.0))
+	if dt > 0.0: rig.swing = lerpf(rig.swing, clampf(wrapf(cam.yaw - _cam_was, -PI, PI) / dt, -7.0, 7.0), 1.0 - exp(-dt * 12.0))
+	_cam_was = cam.yaw
 	var to := Vector2(rad_to_deg(wrapf(cam.yaw - facing - _lag, -PI, PI)), rad_to_deg(cam.pitch + 0.16))
 	if target and target[0].distance_to(shown) > 2.0: # the spot he would go to next
 		var d: Vector3 = target[0] - shown - Vector3.UP * 1.3
@@ -1679,7 +1699,8 @@ func _process(dt: float) -> void:
 			else: rig.set_state("idle", 0.20)
 		S.WATER: rig.set_state("move", 0.08)
 		S.AIR:
-			if _flip > 0.0: rig.set_state("flip", 0.05)
+			if _still_running() and sp > 0.7: rig.set_state("move", 0.10)
+			elif _flip > 0.0: rig.set_state("flip", 0.05)
 			elif _leaping and velocity.y > -18.0: rig.set_state("leap", 0.05)
 			elif velocity.y > -2.0: rig.set_state("jump", 0.09)
 			elif velocity.y < -24.0: rig.set_state("dive", 0.35)

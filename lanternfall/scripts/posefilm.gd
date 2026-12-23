@@ -55,7 +55,7 @@ func _run(h: Hero, t: float) -> void:
 func _play(h: Hero, what: String, i: int, each := Callable()) -> void:
 	h.rotation.y = view; h.vary._rng.seed = 21; h.vary.fixed = -1; h.vary.playing = ""; h.vary._shown.clear(); h.vary._melt = 1.0
 	h._land = 0.0; h.speed = 0.0; h.vy = 0.0; h.accel = 0.0; h.turn = 0.0; h.slope = Vector2.ZERO; h.look = Vector2.ZERO; h.step_u = -1.0; h.side = 1.0; h.kick_lean = Vector2.ZERO; h.hop_tilt = 0.0
-	h.near = 9.0; h.push = -1.0; h.reach = 1.0; h.lean_to = 0.0; h.zip = 0.0
+	h.near = 9.0; h.swing = 0.0; h.push = -1.0; h.reach = 1.0; h.lean_to = 0.0; h.zip = 0.0
 	h.state = ""; h.set_state("idle", 0.01)
 	for k in 20: h.animate(D)
 	match what:
@@ -67,7 +67,7 @@ func _play(h: Hero, what: String, i: int, each := Callable()) -> void:
 			h.load_up = {"tap": 0.0, "half": 0.5, "held": 1.0, "tapland": 0.0, "heldland": 1.0}[what]; h.vary._led = false
 			h.set_state("perch", 0.05)
 			for k in 6: h.animate(D)
-			h.vy = 30.0 + 20.0 * h.load_up; var top := h.vy
+			h.vy = 30.0 + 20.0 * h.load_up; var top := h.vy; h.world_vel = Vector3(0, h.vy, -32); h.fresh_leap()
 			var air := int(2.0 * top / 42.0 * 60.0)
 			var stop: int = int(i * air / 9.0) + 3 if not what.ends_with("land") else air + [-14, -7, -2, 1, 4, 8, 13, 19, 26, 60][i]
 			for k in stop:
@@ -129,8 +129,8 @@ func _play(h: Hero, what: String, i: int, each := Callable()) -> void:
 				var was := h.speed; h.speed = maxf(0.0, h.speed - 60.0 * D); h.accel = lerpf(h.accel, clampf((h.speed - was) / D, -40, 40), 0.13)
 				if h.speed <= 0.7: h.set_state("idle", 0.2)
 				h.animate(D); if each: each.call(h)
-		"turnrun": h.turn = [0.0, 1.0, 2.0, 3.0, 4.0, 0.0, -1.0, -2.0, -3.0, -4.0][i]; h.look = Vector2(h.turn * 12.0, 0); _run(h, 0.9)
-		"hill": h.slope = Vector2(0, [0.0, 0.2, 0.4, 0.6, 0.8, 0.0, -0.2, -0.4, -0.6, -0.8][i]); _run(h, 0.9 + (i % 5) * 0.05)
+		"turnrun": h.turn = [0.0, 1.0, 2.0, 3.0, 4.0, 0.0, -1.0, -2.0, -3.0, -4.0][i]; h.swing = h.turn * 0.8; h.look = Vector2(h.turn * 12.0, 0); _run(h, 0.9)
+		"hill": h.slope = Vector2(0, [0.0, 0.3, 0.7, 1.1, 1.5, 0.0, -0.3, -0.7, -1.1, -1.5][i]); _run(h, 0.9 + (i % 5) * 0.05)
 		"stance":
 			h.set_state("hop", 0.05); h.hop_len = 0.2
 			for k in 12: h.animate(D)
