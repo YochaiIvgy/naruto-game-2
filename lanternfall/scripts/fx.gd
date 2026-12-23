@@ -11,6 +11,7 @@ var _i := {"puff": 0, "ember": 0, "ring": 0, "ripple": 0}
 var _trail: ImmediateMesh
 var _hist := [[], [], [], []]
 const GOLD := Color("ffc25a")
+const CHAKRA := Color(0.36, 0.74, 1.0, 0.95)
 
 
 func _ready() -> void:
@@ -121,8 +122,15 @@ func drop(p: Vector3, v: Vector3, size: float, life: float) -> void:
 
 
 func glow_step(p: Vector3, up: Vector3) -> void:
-	ring(p + up * 0.04, 0.75, 0.42, Color(1.0, 0.76, 0.36, 0.95), up)
-	for i in 5: ember(p + up * 0.05, up * randf_range(0.6, 2.4) + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 1.2, randf_range(0.02, 0.045), randf_range(0.3, 0.7))
+	ring(p + up * 0.04, 0.75, 0.42, CHAKRA, up)
+	for i in 5: ember(p + up * 0.05, up * randf_range(0.6, 2.4) + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 1.2, randf_range(0.02, 0.045), randf_range(0.3, 0.7), CHAKRA)
+
+
+## What holds him on a wall: small flames licking up around his soles, and now and then a ring running out over the wall.
+func hold_foot(p: Vector3, up: Vector3, pulse: bool) -> void:
+	var a := up.cross(Vector3.UP if absf(up.y) < 0.8 else Vector3.RIGHT).normalized().rotated(up, randf() * TAU)
+	for i in 2: ember(p + a.rotated(up, i * 2.4) * randf_range(0.06, 0.16) + up * 0.06, up * randf_range(0.35, 1.0) + a * 0.15, randf_range(0.026, 0.052), randf_range(0.30, 0.55), CHAKRA)
+	if pulse: ring(p + up * 0.07, 0.42, 0.9, Color(CHAKRA, 0.7), up)
 
 
 func _process(dt: float) -> void:

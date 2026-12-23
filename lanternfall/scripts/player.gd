@@ -12,6 +12,11 @@ const GRAV_UP := 25.0
 const GRAV_CUT := 58.0
 const GRAV_DOWN := 34.0
 const STAMINA := 4.0
+const CLIMB_UP := 11.8          # up a wall without sprinting. Sprinting he is as fast on a wall as on the ground
+const LONG := 0.24              # Space held this long is a high jump: a clone throws him
+const RIDE := 0.17              # time he stands on its hands
+const THROW := 41.0
+const THROW_GRAV := 38.0
 
 var world: World
 var cam: CameraRig
@@ -130,6 +135,7 @@ func _ready() -> void:
 	safe_margin = 0.02
 	collision_mask = 3
 	choose_character("2nrt")
+	_make_twin()
 
 
 func choose_character(code: String) -> void:
@@ -160,7 +166,7 @@ func _go(s: int) -> void:
 	_ran_off = false
 	state = s
 	_t = 0.0
-	_leaping = false
+	_leaping = false; _stands = false; _tired = false; _long = false; _thrown = false; _ride = -1.0
 	log_states[S.keys()[s]] = true
 
 
@@ -320,14 +326,96 @@ func _jump(power := JUMP) -> void:
 	_buffer = 0.0; _coyote = 0.0
 	velocity = Vector3(h.x, power + h.length() * 0.10, h.z)
 	_peak = global_position.y
-	_go(S.AIR)
+	_go(S.AIR); _long = true
 	sound.play("jump")
 	fx.dust(global_position, 6, 1.8, _ground_col())
 
 
+## Space held down: a shadow clone appears under his feet, he crouches on its hands and it throws him up.
+var _long := false             # this jump came from Space and Space is still down
+var _ride := -1.0              # time on the clone's hands, below 0: not on them
+var _thrown := false
+var _ride_v := 0.0
+var twin: Hero
+var _twin_t := -1.0            # time since the clone appeared, below 0: there is none
+var _twin_at := Vector3.ZERO
+var _twin_v := Vector3.ZERO
+
+func _call_clone() -> void:
+	var up := global_position + Vector3.UP * 1.5
+	_long = false
+	if not _ray(up, up + Vector3.UP * 4.0, 1).is_empty(): return # no room above
+	_ride = 0.0; _ride_v = velocity.y
+	_twin_t = 0.0; _twin_at = global_position - Vector3.UP * 1.25
+	if twin.code != rig.code: _make_twin()
+	twin.vary._down_t = 9.0
+	sound.play("poof")
+	_smoke(_twin_at + Vector3.UP * 0.8, 16)
+
+
+func _smoke(at: Vector3, amount: int) -> void:
+	for i in amount:
+		var o := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1))
+		fx.puff(at + o * Vector3(0.35, 0.7, 0.35), o * randf_range(0.6, 2.2), randf_range(0.16, 0.34), randf_range(0.30, 0.55), Color(0.93, 0.94, 0.97))
+
+
+func _on_hands(dt: float) -> void:
+	_ride += dt
+	var u := clampf(_ride / RIDE, 0.0, 1.0)
+	velocity = Vector3(h.x, lerpf(_ride_v, 2.0, smoothstep(0.0, 0.5, u)), h.z)
+	if u >= 1.0:
+		_ride = -1.0; _thrown = true; _double = true
+		velocity.y = THROW
+		_twin_v = Vector3(h.x, 1.0, h.z)
+		rig.pair = 0.0; rig.load_up = 1.0; rig.fresh_leap()
+		sound.play("leap", 0.85, 1.0); cam.kick(0.9)
+		var c := global_position
+		fx.ring(c, 2.4, 0.4, Color(1, 0.9, 0.7, 0.9), Vector3.UP)
+		for i in 12: fx.ember(c, Vector3(randf_range(-4, 4), randf_range(-3, 4), randf_range(-4, 4)), 0.04, 0.45)
+
+
+func _make_twin() -> void:
+	if twin: twin.queue_free()
+	twin = Hero.new(); twin.code = rig.code; twin.top_level = true
+	add_child(twin); twin.animate(0.0); twin.hide()
+
+
+## Where the clone is and what it does: crouched under his feet, arms up, follows the throw through and is gone in smoke.
+func _show_twin(dt: float) -> void:
+	if _twin_t < 0.0: return
+	_twin_t += dt
+	var after := _twin_t - RIDE
+	var u := clampf(_twin_t / RIDE, 0.0, 1.0)
+	var push := smoothstep(0.45, 1.0, u)
+	if _ride >= 0.0: _twin_at = Vector3(shown.x, minf(rig.socket("footR").y, rig.socket("footL").y) - 0.10 - lerpf(1.16, 1.60, push), shown.z)
+	else:
+		_twin_v += Vector3.DOWN * 16.0 * dt
+		_twin_at += _twin_v * dt
+	twin.visible = true
+	twin.global_position = _twin_at; twin.rotation = Vector3(0, facing, 0)
+	twin.speed = 0.0; twin.set_state("idle", 0.01)
+	twin.brace = (0.55 + 0.45 * sin(PI * minf(u * 1.4, 1.0))) * (1.0 - push) + 0.35 * smoothstep(0.03, 0.15, after)
+	twin.lift_w = smoothstep(0.0, 0.03, _twin_t) * (1.0 - 0.7 * smoothstep(0.10, 0.28, after))
+	for k in 2:
+		var sole: Vector3 = rig.socket(["footR", "footL"][k]) - Vector3.UP * 0.17
+		twin.lift_at[k] = sole if _ride >= 0.0 else _twin_at + Vector3.UP * 1.95 + Basis(Vector3.UP, facing) * Vector3(0.16 * (1.0 if k == 0 else -1.0), 0, -0.06)
+	twin.animate(dt)
+	if after > 0.32:
+		_smoke(_twin_at + Vector3.UP * 0.9, 18); sound.play("poof", 1.25, -5.0)
+		_twin_t = -1.0; twin.hide()
+
+
 func _air(dt: float) -> void:
+	if _long:
+		if not Input.is_action_pressed("jump") or _flip > 0.0 or locked: _long = false
+		elif _t > LONG: _call_clone()
+	if _ride >= 0.0:
+		_on_hands(dt); move_and_slide()
+		if is_on_ceiling(): _ride = -1.0
+		_peak = maxf(_peak, global_position.y); return
 	var g := GRAV_DOWN
 	if velocity.y > 0.0: g = GRAV_UP if Input.is_action_pressed("jump") or _t < 0.09 or _flip > 0.0 else GRAV_CUT
+	if _thrown and velocity.y > 0.0 and _flip <= 0.0: g = THROW_GRAV if velocity.y > 5.0 else 24.0
 	if _leaping: g = LEAP_GRAV if absf(velocity.y) > 5.4 else 27.0 # one round arc, same way up as down, a touch lighter over the top
 	if absf(velocity.y) < 2.2 and Input.is_action_pressed("jump"): g *= 0.55 # brief hang at the top
 	velocity.y = maxf(velocity.y - g * dt, -52.0 if _leaping else -44.0)
@@ -348,7 +436,9 @@ func _air(dt: float) -> void:
 			rig.set_state("flip", 0.05); sound.play("flip")
 			for i in 10: fx.ember(global_position + Vector3.UP * 0.2, Vector3(randf_range(-2, 2), randf_range(-3, 0), randf_range(-2, 2)), 0.04, 0.5)
 			fx.ring(global_position, 0.9, 0.35, Color(1, 0.78, 0.4, 0.9))
+	var rush := velocity
 	move_and_slide()
+	_feel_hit(rush)
 	if is_on_floor() and not (_leaping and _t < 0.20 and velocity.y > 0.0): _land(); return # brushing the slope he leaps off is not a landing
 	if _off_the_side(): return
 	if is_on_ceiling(): velocity.y = minf(velocity.y, 0.0)
@@ -385,7 +475,7 @@ func _find_wall() -> void:
 			_n = n; _run_dir = along.normalized()
 			velocity.y = clampf(velocity.y * 0.5 + 3.2, 2.0, 6.0)
 			rig.side = 1.0 if n.dot(_run_dir.cross(Vector3.UP)) < 0.0 else -1.0
-			h = _run_dir * maxf(h.length(), 12.5)
+			h = _run_dir * maxf(h.length(), SPRINT if _sprint else 12.5)
 			_reset_air(); _go(S.WALLRUN); return
 		if into > 0.55 and velocity.y > -26.0:
 			_start_climb(n); return
@@ -395,8 +485,37 @@ func _reset_air() -> void:
 	_double = true; _air_dash = true; _flip = 0.0
 
 
+## He runs into a wall in the air: he catches it with his feet and one hand and his knees give in. Only what is seen changes.
+var _hit_t := 0.0              # how long that still shows
+var _hit_n := Vector3.BACK
+var _hug := 0.0                # still pressed against it
+func _smack(n: Vector3, speed: float) -> void:
+	rig.hit_gap = 0.34
+	_hit_n = (n * Vector3(1, 0, 1)).normalized()
+	var hard := clampf((speed - 6.0) / 20.0, 0.0, 1.0)
+	_hit_t = lerpf(0.12, 0.20, hard)
+	rig.brace = 0.45 + 0.55 * hard
+	sound.play("thunk", 1.1 - 0.2 * hard, -7.0 + 6.0 * hard)
+	fx.dust(global_position + Vector3.UP * 0.65 - _hit_n * 0.3, 5 + int(8.0 * hard), 2.0 + 2.0 * hard, Color("d8c9ae"), _hit_n)
+	cam.kick(-0.15 - 0.30 * hard)
+
+
+func _feel_hit(rush: Vector3) -> void:
+	_hug -= get_physics_process_delta_time()
+	if not is_on_wall(): return
+	var n := get_wall_normal()
+	var into := -rush.dot((n * Vector3(1, 0, 1)).normalized())
+	if absf(n.y) > 0.42 or into < 2.0: return
+	if _hug <= 0.0 and _hit_t <= 0.0:
+		if into < 6.0: return
+		_smack(n, into)
+	_hit_n = (n * Vector3(1, 0, 1)).normalized()
+	_hug = 0.07
+
+
 func _start_climb(n: Vector3) -> void:
 	_n = Vector3(n.x, 0, n.z).normalized()
+	if state in [S.AIR, S.DASH] and -h.dot(_n) > 6.0 and _hit_t <= 0.0 and _hug <= 0.0: _smack(_n, -h.dot(_n))
 	velocity = Vector3.UP * maxf(velocity.y, 8.0)
 	_reset_air()
 	_go(S.CLIMB)
@@ -408,7 +527,9 @@ func _wallrun(dt: float) -> void:
 	var hit := _ray(o, o - _n * 1.3)
 	if _buffer > 0.0:
 		_leave_wall(_run_dir * h.length() * 0.95 + _n * 7.5, JUMP * 1.05); return
-	if hit.is_empty() or stamina <= 0.0 or _t > 3.0 or _wish.dot(_n) > 0.75:
+	if not hit.is_empty() and (_wish.length() < 0.2 or stamina <= 0.0 or _wish.dot(_run_dir) < -0.5):
+		_stop_on_wall(); return
+	if hit.is_empty() or _wish.dot(_n) > 0.75:
 		_wall_cd = 0.15
 		velocity = h + Vector3.UP * maxf(velocity.y, 2.5)
 		_peak = global_position.y
@@ -420,7 +541,7 @@ func _wallrun(dt: float) -> void:
 		_start_climb(ahead.normal); return
 	if -_wish.normalized().dot(_n) > 0.90 and _t > 0.25:
 		_start_climb(_n); return
-	h = _run_dir * move_toward(h.length(), 15.5, 9.0 * dt)
+	h = _run_dir * move_toward(h.length(), SPRINT if _sprint else 15.5, 9.0 * dt)
 	velocity.y = maxf(velocity.y - 7.5 * dt, -6.0)
 	var gap: float = o.distance_to(hit.position) - 0.42
 	velocity = h + Vector3.UP * velocity.y - _n * clampf(gap * 14.0, -4.0, 8.0)
@@ -435,11 +556,22 @@ func _climb(dt: float) -> void:
 	if _buffer > 0.0:
 		if into > 0.25 and stamina > 0.3: # kick further up the wall
 			stamina -= 0.55
-			_leave_wall(_n * 2.6, JUMP * 1.22, 0.26)
+			_leave_wall(_n * 2.6, maxf(JUMP * 1.22, velocity.y * 1.12), 0.26)
 		else: _leave_wall(_n * 9.0, JUMP)
 		return
-	if _wish.dot(_n) > 0.5 or stamina < -1.2:
+	if _wish.dot(_n) > 0.5:
 		_wall_cd = 0.3; h = _n * 2.0; velocity = h; _peak = global_position.y; _go(S.AIR); return
+	if stamina <= 0.0: _tired = true
+	elif stamina > STAMINA * 0.6: _tired = false
+	if _wish.length() < 0.2 or _tired or _stands and into < 0.25 and _slide.length() > 5.0 and _wish.dot(_slide) < 0.0:
+		_hold_on(dt); return
+	_stands = false
+	var along := _wish + _n * into
+	if into < 0.25 and along.length() > 0.3 and _t > 0.12: # sideways he runs
+		_run_dir = along.normalized()
+		rig.side = 1.0 if _n.dot(_run_dir.cross(Vector3.UP)) < 0.0 else -1.0
+		h = _run_dir * maxf(h.dot(_run_dir), RUN); velocity.y = clampf(velocity.y, 1.5, 6.0)
+		_go(S.WALLRUN); return
 	var feet := global_position + Vector3.UP * 0.25
 	var top := global_position + Vector3.UP * 1.55
 	var low := _ray(feet, feet - _n * 1.2)
@@ -453,13 +585,65 @@ func _climb(dt: float) -> void:
 	_n = _n.slerp(Vector3(use.normal.x, 0, use.normal.z).normalized(), 0.3).normalized()
 	var across := _n.cross(Vector3.UP)
 	var side := across * _wish.dot(across) * (5.0 if go_up else 2.0)
-	velocity.y = move_toward(velocity.y, 11.8 if go_up else (-1.6 if stamina > 0.0 else -8.0), 60.0 * dt)
+	velocity.y = move_toward(velocity.y, (SPRINT if _sprint else CLIMB_UP) if go_up else (-1.6 if stamina > 0.0 else -8.0), 90.0 * dt)
 	var gap: float = (global_position + Vector3.UP * 0.9).distance_to(global_position + Vector3.UP * 0.9 - _n * 0.42) - 0.42
 	if not low.is_empty(): gap = feet.distance_to(low.position) - 0.40
 	h = side
 	velocity = side + Vector3.UP * velocity.y - _n * clampf(gap * 12.0, -4.0, 8.0)
 	move_and_slide()
 	if is_on_floor() and _t > 0.2 and velocity.y <= 0.5: _land()
+
+
+## Nothing pressed on a wall: he comes to a stop and stands there, held by his feet, for as long as he likes.
+var _stands := false
+var _tired := false            # out of breath: stands until he has it back
+var _slide := Vector3.ZERO     # what is left of his run
+var _faces := Vector3.ZERO     # the way he ran along the wall, zero: up
+var _flame := 0.0
+var _pulse := 0.0
+
+func _stop_on_wall() -> void:
+	var was := h + Vector3.UP * velocity.y
+	var dir := _run_dir
+	_go(S.CLIMB)
+	_stands = true; _slide = was; _faces = dir
+
+
+func _hold_on(dt: float) -> void:
+	if not _stands:
+		_stands = true; _faces = Vector3.ZERO
+		_slide = velocity - _n * velocity.dot(_n)
+	stamina = minf(STAMINA, stamina + dt * 4.0)
+	_slide *= exp(-dt * 8.0)
+	if _slide.length() < 0.25: _slide = Vector3.ZERO
+	if _slide.y < 1.0 and not _ray(global_position + Vector3.UP * 0.2, global_position - Vector3.UP * 0.45).is_empty(): # the street is right under him: he steps down
+		velocity = _n * 1.5; h = velocity; _wall_cd = 0.25; _peak = global_position.y; _go(S.AIR); return
+	var o := global_position + Vector3.UP * 0.9
+	var next := o + _slide * 0.06 + _slide.normalized() * 0.35
+	if _slide and _ray(next, next - _n * 1.3).is_empty(): _slide = Vector3.ZERO # not past the end of the wall
+	var hit := _ray(o, o - _n * 1.4)
+	if hit.is_empty(): hit = _ray(o - Vector3.UP * 0.55, o - Vector3.UP * 0.55 - _n * 1.4)
+	if hit.is_empty(): # the wall is gone
+		velocity = _slide; h = _slide * Vector3(1, 0, 1); _wall_cd = 0.15; _peak = global_position.y; _go(S.AIR); return
+	_n = _n.slerp(Vector3(hit.normal.x, 0, hit.normal.z).normalized(), 0.3).normalized()
+	if _faces: _faces = (_faces - _n * _faces.dot(_n)).normalized()
+	var gap: float = (o - hit.position).dot(_n)
+	rig.hit_gap = lerpf(rig.hit_gap, gap, 1.0 - exp(-dt * 14.0))
+	h = _slide * Vector3(1, 0, 1)
+	velocity = _slide - _n * clampf((gap - 0.40) * 12.0, -4.0, 8.0)
+	move_and_slide()
+
+
+## Chakra under his soles while he stands on a wall.
+func _wall_flames(dt: float) -> void:
+	_flame += dt; _pulse += dt
+	if _flame < 0.035: return
+	_flame = 0.0
+	var ring := _pulse > 0.8
+	if ring: _pulse = 0.0
+	for k: String in ["footR", "footL"]:
+		var at: Vector3 = rig.socket(k)
+		fx.hold_foot(at - _n * maxf((at - shown).dot(_n) + rig.hit_gap, 0.0), _n, ring)
 
 
 func _leave_wall(push: Vector3, up: float, cd := 0.22) -> void:
@@ -500,6 +684,7 @@ func _try_ledge(n: Vector3, reach: float) -> bool:
 		for up: float in [0.4, 1.2]: walled = walled or not _ray(Vector3(global_position.x, top.y + up, global_position.z), top + Vector3.UP * up).is_empty()
 		if walled: continue
 		var keep := maxf(h.length() * 0.92, 6.0)
+		if state == S.CLIMB: keep = maxf(keep, velocity.y * 0.8)
 		_after = -n * keep if state != S.GROUND else h.normalized() * keep
 		_path = [global_position, Vector3(global_position.x, top.y + 0.35, global_position.z), top + Vector3.UP * 0.45, top + Vector3.UP * 0.04]
 		_path_len = clampf(0.16 + (top.y - global_position.y) * 0.09, 0.2, 0.36)
@@ -1705,6 +1890,11 @@ func _turn_body(want: float, dt: float) -> void:
 	if target and target[0].distance_to(shown) > 2.0: # the spot he would go to next
 		var d: Vector3 = target[0] - shown - Vector3.UP * 1.3
 		to = Vector2(rad_to_deg(wrapf(atan2(-d.x, -d.z) - facing - _lag, -PI, PI)), rad_to_deg(atan2(d.y, Vector2(d.x, d.z).length())))
+	if _stands: # the same, seen from somebody who stands on the wall
+		var ahead: Vector3 = target[0] - shown if target else Basis(Vector3.UP, cam.yaw) * Basis(Vector3.RIGHT, cam.pitch) * Vector3.FORWARD
+		var mine := Basis(Vector3.UP, facing + _lag)
+		var own: Vector3 = (mine * Basis(Quaternion(Vector3.UP, mine.inverse() * _n))).inverse() * ahead.normalized()
+		to = Vector2(rad_to_deg(atan2(-own.x, -own.z)), maxf(rad_to_deg(asin(clampf(own.y, -1.0, 1.0))), -10.0))
 	if absf(to.x) > 115.0: to = Vector2.ZERO # behind him: he does not twist his neck off
 	rig.look = Vector2(clampf(to.x, -72.0, 72.0), clampf(to.y, -30.0, 38.0))
 
@@ -1714,7 +1904,7 @@ func _process(dt: float) -> void:
 	var sp := h.length()
 	var want := facing
 	match state:
-		S.CLIMB: want = atan2(_n.x, _n.z)
+		S.CLIMB: want = atan2(-_faces.x, -_faces.z) if _stands and _faces else atan2(_n.x, _n.z)
 		S.WALLRUN: want = atan2(-_run_dir.x, -_run_dir.z)
 		S.VAULT: want = atan2(-_after.x, -_after.z)
 		S.HOP, S.KICK:
@@ -1735,7 +1925,7 @@ func _process(dt: float) -> void:
 	_turn_body(want, dt)
 	rig.global_position = shown
 	rig.rotation = Vector3(0, facing + _lag, 0)
-	rig.speed = sp if state != S.CLIMB else velocity.y + 5.0
+	rig.speed = sp if state != S.CLIMB else _slide.length() if _stands else velocity.y + 5.0
 	rig.vy = velocity.y
 	rig.turn = _turn
 	rig.accel = _accel
@@ -1750,14 +1940,18 @@ func _process(dt: float) -> void:
 			else: rig.set_state("idle", 0.20)
 		S.WATER: rig.set_state("move", 0.08)
 		S.AIR:
-			if _still_running() and sp > 0.7: rig.set_state("move", 0.10)
+			if _ride >= 0.0: rig.set_state("perch", 0.05)
+			elif _hug > 0.0 or _hit_t > 0.0: rig.set_state("wallhit", 0.04)
+			elif _thrown and _flip <= 0.0 and velocity.y > -16.0: rig.set_state("leap", 0.05)
+			elif _still_running() and sp > 0.7: rig.set_state("move", 0.10)
 			elif _flip > 0.0: rig.set_state("flip", 0.05)
 			elif _leaping and velocity.y > -18.0: rig.set_state("leap", 0.05)
 			elif velocity.y > -2.0: rig.set_state("jump", 0.09)
 			elif velocity.y < -24.0: rig.set_state("dive", 0.35)
 			else: rig.set_state("fall", 0.24)
 		S.WALLRUN: rig.set_state("wallrun", 0.10)
-		S.CLIMB: rig.set_state("climb" if velocity.y > 1.0 else "cling", 0.10)
+		S.CLIMB: rig.set_state("wallhit" if _hit_t > 0.0 else ("climb" if _faces == Vector3.ZERO else "wallrun") if _stands and _slide.length() > 7.0 else "wallstand" if _stands else "climb", 0.10)
+
 		S.DASH: rig.set_state("dash", 0.04)
 		S.ROLL: rig.set_state("roll", 0.05)
 		S.VAULT: rig.set_state("flip" if _path_flip else "vault", 0.06)
@@ -1766,6 +1960,11 @@ func _process(dt: float) -> void:
 		S.KICK: rig.set_state("kick", 0.03)
 		S.PERCH: rig.set_state("trunk" if _perch[1] == World.P.TRUNK else "perch", 0.055)
 	rig.over_edge = state == S.VAULT
+	_hit_t -= dt
+	if _ride >= 0.0: var u := _ride / RIDE; rig.brace = sin(PI * clampf(u * 0.9 + 0.1, 0.0, 1.0))
+	elif _hit_t > 0.0 or _hug > 0.0: rig.brace = lerpf(rig.brace, 0.35, 1.0 - exp(-dt * 9.0))
+	else: rig.brace = lerpf(rig.brace, 0.0, 1.0 - exp(-dt * 14.0))
+	rig.hit_n = Basis(Vector3.UP, facing + _lag).inverse() * (_n if _stands else _hit_n)
 	var bend := 0.0
 	if _through and _perch and _perch[1] != World.P.TRUNK and (state == S.PERCH or state == S.HOP and _arc > 0.0 and _path_len - _t < 0.40):
 		var came := _hop_dir if state == S.PERCH else velocity * Vector3(1, 0, 1)
@@ -1773,6 +1972,8 @@ func _process(dt: float) -> void:
 	elif state == S.AIR and _leaping: bend = rig.into_next * (1.0 - smoothstep(0.0, 0.25, _t))
 	rig.into_next = lerpf(rig.into_next, bend, 1.0 - exp(-dt * 11.0))
 	rig.animate(dt)
+	_show_twin(dt)
+	if _stands: _wall_flames(dt)
 	var fast := clampf((sp - 12.0) / 5.0, 0.0, 1.0) if state in [S.GROUND, S.AIR, S.DASH, S.WATER, S.HOP, S.KICK] else 0.0
 	var wall := 1.0 if state in [S.WALLRUN, S.CLIMB] and velocity.y > -2.0 else 0.0
 	fx.trails([rig.socket("handR"), rig.socket("handL"), rig.socket("footR"), rig.socket("footL")], [fast, fast, wall, wall], dt)

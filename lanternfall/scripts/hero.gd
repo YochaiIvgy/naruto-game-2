@@ -190,6 +190,12 @@ func _animate_body(dt: float) -> bool:
 			_model.quaternion = Quaternion(Vector3.UP, PI)
 			_model.position = Vector3(0, 0, -0.034)
 			_last_clip = ""
+	_coded_bones()
+	return false
+
+
+## Puts the coded pose on his bones.
+func _coded_bones() -> void:
 	var inv := global_basis.get_rotation_quaternion().inverse()
 	var done := []
 	done.resize(skel.get_bone_count())
@@ -216,7 +222,6 @@ func _animate_body(dt: float) -> bool:
 	else:
 		var p := pivot.position * 100.0
 		skel.set_bone_pose_position(_hips, Vector3(-p.x, p.y, -p.z + 2.225))
-	return false
 
 
 func _prepare_clips() -> void:
@@ -270,7 +275,7 @@ func _motion() -> String:
 		"skid": return "nut0"
 		"jump", "fall", "leap", "dive", "flip", "vault": return "jmp0"
 		"hop", "swoop": return "dsh0l"
-		"perch": return "nut0"
+		"perch", "wallhit", "wallstand": return "nut0"
 		"kick": return "run1"
 		"dash": return "dsh0s" if state_t <= 0.075 else "dsh0l"
 	return ""
@@ -306,6 +311,7 @@ func _add(clip: String, t: float, much: float) -> void:
 		skel.set_bone_pose_position(_hips, hips.lerp(skel.get_bone_pose_position(_hips), much))
 
 
+const WALL_TIP := 1.50 # nearly straight out from the wall
 const STRIKE_L := 0.004; const STRIKE_R := 0.2205 # the moments of his run in which the left and the right foot come down
 
 ## A zip is one bound of his run: pushes off with one foot and stretches it out behind him, flies with his body leaning the
@@ -380,6 +386,8 @@ func _melt(was: String, clip: String) -> float:
 		"dash": return 0.04
 		"hop", "swoop": return 0.06 if from in ["kick", "hop", "swoop"] else 0.07
 		"perch": return 0.08
+		"wallhit": return 0.05
+		"wallstand": return 0.26
 	return 0.13
 
 
@@ -401,13 +409,14 @@ func _play_motion(clip: String, dt: float) -> void:
 	if at >= 0.0: _clips.seek(clampf(at, 0.001, _clips.current_animation_length - 0.001), true)
 	else: _clips.advance(dt * rate)
 	if clip == "jmp0": _fly_pose(dt, fresh)
+	if state == "wallstand": skel.reset_bone_poses(); _coded_bones() # not his fighting stance: straight legs, arms hanging
 	if state in ["hop", "swoop", "kick"]: _zip_pose(clip)
 	_was_state = state
 	_face_hill(dt)
 	vary.source(dt, state + ":" + clip, _melt(vary.playing, clip), true)
 	# Removing Storm root travel also removes crouch height. Restore sole contact.
 	var lift := 0.0
-	if state in ["idle", "move", "skid", "perch"]:
+	if state in ["idle", "move", "skid", "perch", "wallhit", "wallstand"]:
 		lift = INF
 		for side_name: String in ["l", "r"]:
 			var prefix := code + "00t0 " + side_name
@@ -444,6 +453,12 @@ func _lean(dt: float, up: float) -> void:
 		"climb": goal = Quaternion(Vector3.RIGHT, deg_to_rad(62.0))
 		"cling": goal = Quaternion(Vector3.RIGHT, deg_to_rad(66.0)); out = 0.30
 		"trunk": goal = Quaternion(Vector3.BACK, deg_to_rad(56.0 * side)); out = 0.39
+		"wallhit": # feet on the wall, from whatever side it comes
+			goal = Quaternion(Vector3.UP.cross(hit_n).normalized(), deg_to_rad(58.0))
+			out = clampf((HIP_Y * 0.848 - hit_gap + 0.10) / 0.848, -0.1, 0.65) # one foot is in front of the other, so it would go into the wall
+		"wallstand": # simply stands, only that the wall is his floor
+			goal = Quaternion(Vector3.UP.cross(hit_n).normalized(), WALL_TIP)
+			out = clampf(HIP_Y - hit_gap / sin(WALL_TIP), -0.1, 0.65)
 		"kick":
 			goal = Quaternion.from_euler(Vector3(deg_to_rad(-34.0 * maxf(kick_lean.y, 0.0)), 0, deg_to_rad(58.0 * side * kick_lean.x)))
 			out = lerpf(-0.25, 0.05, clampf(maxf(absf(kick_lean.x), kick_lean.y), 0.0, 1.0))
@@ -459,7 +474,7 @@ func _lean(dt: float, up: float) -> void:
 			goal = Quaternion(Vector3.BACK, deg_to_rad(-17.0 * _zip * (1.0 - _in) + lean_to * 0.7 * _in)) * Quaternion(Vector3.RIGHT, deg_to_rad(clampf(hop_tilt * 0.8, -38.0, 38.0) * (1.0 - 0.6 * maxf(_in, _off))))
 			out = lerpf(0.30, -0.10, maxf(_in, _off))
 	if absf(into_next) > 0.02 and state in ["leap", "perch"]: goal = Quaternion(Vector3.BACK, deg_to_rad(19.0 * into_next)) * goal
-	var f := 1.0 - exp(-dt * (34.0 if state in ["hop", "swoop", "kick"] else 20.0))
+	var f := 1.0 - exp(-dt * (34.0 if state in ["hop", "swoop", "kick", "wallhit"] else 20.0))
 	_tip = _tip.slerp(goal, f)
 	_out = lerpf(_out, out, f)
 	# leans into a turn, with his feet staying where they are

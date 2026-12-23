@@ -18,7 +18,7 @@ var _area_t := 0.0
 var _help_t := 16.0
 var _pop := 0.0
 const CREAM := Color("f4e6c8")
-const HELP := "WASD  move     SHIFT  sprint     SPACE  jump, again in the air for a flip\nRIGHT MOUSE / E  dash     CTRL  roll     Q then E  jump to the marked spot and launch, then E in the air to keep chaining\nSprint at a wall to run up it, or along it from a jump     Sprint across water     T  skip time     R  back to town     H  help     ESC  pause"
+const HELP := "WASD  move     SHIFT  sprint     SPACE  jump, again in the air for a flip, hold: a clone throws you up\nRIGHT MOUSE / E  dash     CTRL  roll     Q then E  jump to the marked spot and launch, then E in the air to keep chaining\nSprint at a wall to run up it, or along it from a jump     Sprint across water     T  skip time     R  back to town     H  help     ESC  pause"
 
 
 func _label(size: int, pos: Vector2, al := HORIZONTAL_ALIGNMENT_LEFT) -> Label:

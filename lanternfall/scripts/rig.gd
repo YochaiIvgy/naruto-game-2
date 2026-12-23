@@ -338,7 +338,7 @@ func _pose() -> Dictionary:
 	var t := state_t
 	var p := {}
 	match state:
-		"idle":
+		"idle", "wallstand":
 			var br := sin(idle_t * 1.9)
 			var sh := sin(idle_t * 0.5)
 			p = {"hips": Vector3(0, 6, sh * 1.8), "spine": Vector3(-2 + br * 0.9, -3, -sh * 1.5), "chest": Vector3(-1 + br * 1.4, -3, -sh * 0.8), "neck": Vector3(1, 2, 0), "head": Vector3(-br * 0.8, sin(idle_t * 0.37) * 12.0, sh * 2.0)}
@@ -347,7 +347,7 @@ func _pose() -> Dictionary:
 			p["legR"] = Vector3(7, -10, 5); p["shinR"] = Vector3(-10, 0, 0); p["footR"] = Vector3(3, 0, -3)
 			p["legL"] = Vector3(-3, 12, -6); p["shinL"] = Vector3(-6, 0, 0); p["footL"] = Vector3(9, 0, 3)
 			var fid := fmod(idle_t, 14.0) - 8.0
-			if fid > 0.0 and fid < 3.4: # stretches his arms over his head
+			if fid > 0.0 and fid < 3.4 and state == "idle": # stretches his arms over his head
 				var w := smoothstep(0.0, 0.7, fid) * (1.0 - smoothstep(2.5, 3.4, fid))
 				p["armR"] = p["armR"].lerp(Vector3(165, 0, 18), w); p["armL"] = p["armL"].lerp(Vector3(165, 0, -18), w)
 				p["foreR"] = p["foreR"].lerp(Vector3(35, 0, 22), w); p["foreL"] = p["foreL"].lerp(Vector3(35, 0, -22), w)
@@ -455,7 +455,7 @@ func _pose() -> Dictionary:
 			p = _cycle(2.0)
 			p["_roll"] = 34.0 * side
 			p.erase("_ground")
-		"cling":
+		"cling", "wallhit":
 			p = {"spine": Vector3(-14, 0, 0), "chest": Vector3(-10, 14, 0), "neck": Vector3(16, 0, 0), "head": Vector3(18, -16, 0),
 				"legR": Vector3(82, 0, 12), "shinR": Vector3(-104, 0, 0), "footR": Vector3(38, 0, 0), "legL": Vector3(34, 0, -10), "shinL": Vector3(-66, 0, 0), "footL": Vector3(44, 0, 0),
 				"armR": Vector3(136, 0, 16), "foreR": Vector3(34, 0, 0), "handR": Vector3(32, 0, 0), "armL": Vector3(62, 0, -20), "foreL": Vector3(58, 0, 0), "handL": Vector3(-34, 0, 0)}
@@ -494,6 +494,11 @@ func _reach(p: Dictionary) -> float:
 func fresh_leap() -> void: pass
 
 
+var hit_n := Vector3.BACK      # the wall he ran into, as he sees it: the way it pushes him
+var hit_gap := 0.34
+var brace := 0.0               # knees giving in: a hard touch, or loading for a throw
+var lift_w := 0.0              # holds both hands up under somebody's feet
+var lift_at := [Vector3.ZERO, Vector3.ZERO] # right, left
 var into_next := 0.0           # E: how much he turns on the next spot, + is left. He comes down leaning that way already
 var over_edge := false          # up a wall and over the roof edge: the tucked flip, or the vault on a plain ledge
 

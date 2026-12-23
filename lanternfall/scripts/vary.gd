@@ -27,6 +27,13 @@ const BOTH := [
 	{"aR": Vector3(-10, -6, 0), "aL": Vector3(-10, -6, 0), "c": Vector3(-5, 0, 0)},
 	{"aR": Vector3(8, 18, 0), "aL": Vector3(8, 18, 0), "c": Vector3(4, 0, 0)},
 	{"aR": Vector3(-4, 10, 12), "aL": Vector3(-4, 10, 12), "h": Vector3(6, 0, 0)}]
+## Standing at ease on a wall.
+const EASE := [
+	{"m": Vector3(0.03, -0.006, 0), "b": Vector3(0, 0, 2), "c": Vector3(0, 0, -4), "h": Vector3(0, 0, 2)},
+	{"h": Vector3(3, 24, 0), "c": Vector3(0, 6, 0)},
+	{"h": Vector3(-12, -10, 0)},
+	{"m": Vector3(-0.03, -0.006, 0), "c": Vector3(3, 0, 3), "h": Vector3(4, 0, -4)},
+	{"h": Vector3(0, -22, 3), "c": Vector3(0, -5, 0)}]
 const IDLE := [
 	{"m": Vector3(0.035, -0.008, 0), "b": Vector3(0, 0, 2.5), "c": Vector3(0, 0, -5), "h": Vector3(0, 0, 3)},
 	{"h": Vector3(3, 26, 0), "c": Vector3(0, 7, 0)},
@@ -51,7 +58,7 @@ const LAND := [
 	{"m": Vector3(0, -0.09, 0), "c": Vector3(-13, 0, 0), "h": Vector3(16, 0, 0), "aL": Vector3(-34, 24, -10), "hand": Vector3.ONE}]
 #             flavours, strength, how fast it settles in, new one after (from, to) seconds, feet stay planted, legs may change, how far he looks round
 const MOVES := {
-	"idle": [IDLE, 1.0, 2.4, Vector2(2.2, 5.0), true, 1.0], "move": [[], 0.0, 3.0, Vector2(1.1, 2.6), true, 0.85], "swim": [[], 0.0, 3.0, Vector2(2, 4), false, 0.4],
+	"idle": [IDLE, 1.0, 2.4, Vector2(2.2, 5.0), true, 1.0], "wallstand": [EASE, 1.0, 2.4, Vector2(2.2, 5.0), true, 0.9], "move": [[], 0.0, 3.0, Vector2(1.1, 2.6), true, 0.85], "swim": [[], 0.0, 3.0, Vector2(2, 4), false, 0.4],
 	"jump": [AIR, 1.0, 11.0, Vector2(9, 9), false, 0.4], "fall": [AIR, 0.9, 6.0, Vector2(0.9, 1.7), false, 0.5], "dive": [AIR, 0.4, 5.0, Vector2(1.0, 2.0), false, 0.3],
 	"leap": [AIR, 0.9, 8.0, Vector2(9, 9), false, 0.3], "hop": [[], 0.0, 10.0, Vector2(9, 9), false, 0.0], "swoop": [[], 0.0, 10.0, Vector2(9, 9), false, 0.0],
 	"wallrun": [[], 0.0, 6.0, Vector2(0.7, 1.5), false, 0.5], "climb": [[], 0.0, 5.0, Vector2(0.8, 1.6), false, 0.2], "cling": [PERCH, 0.6, 3.0, Vector2(1.5, 3.0), false, 0.8],
@@ -374,7 +381,7 @@ func source(dt: float, key: String, melt: float, clip: bool) -> void:
 			var stands := key.ends_with(":nut0")
 			if stands and not playing.ends_with(":nut0") and before != "": # he stands with the foot in front that is in front already
 				_twin = lead() > 0.0
-				if before not in ["move", "skid", "dash", "trunk", "cling"]: _come_down(before)
+				if before not in ["move", "skid", "dash", "trunk", "cling", "wallhit", "wallrun", "climb", "wallstand"] and s not in ["wallhit", "wallstand"]: _come_down(before)
 			elif not stands: _twin = false
 		if s in IN_AIR and before in ["perch", "trunk", "kick"] and hero.lean_to != 0.0: _twin = hero.lean_to < 0.0 # the foot next to the trunk goes first
 		if fixed >= 0 and s in IN_AIR: _twin = fixed % 2 == 1
@@ -436,7 +443,7 @@ func pose(dt: float, clip: bool) -> void:
 	if s in IN_AIR and not off:
 		var w := 4.0 if s == "fall" else 2.5
 		v["aR"] += Vector3(sin(_time * 5.3) * w, cos(_time * 4.1) * w, 0); v["aL"] += Vector3(cos(_time * 4.7) * w, sin(_time * 5.9) * w, 0)
-	elif s in ["idle", "perch", "trunk"] and not off:
+	elif s in ["idle", "wallstand", "perch", "trunk"] and not off:
 		v["c"] += Vector3(br * 1.2, 0, sway * 0.9); v["aR"] += Vector3(0, br * 1.2, 0); v["aL"] += Vector3(0, br * 1.2, 0)
 	var hand := 0.0
 	if not _landing.is_empty():
@@ -474,7 +481,10 @@ func pose(dt: float, clip: bool) -> void:
 		v["aL"] += Vector3(-6.0 * lean, -13.0 * lean, 0); v["aR"] += Vector3(6.0 * lean, 13.0 * lean, 0)
 	else: _lead = 0.0
 	# the crouch on a spot: his own stance, lower and with the feet closer together
-	var low: bool = clip and s in ["perch", "trunk"]
+	var low: bool = clip and s in ["perch", "trunk", "wallhit"]
+	if clip and hero.brace > 0.01 and s in ["idle", "perch", "wallhit"]: v["m"].y -= 0.24 * hero.brace; v["c"].x -= 12.0 * hero.brace; v["h"].x += 10.0 * hero.brace
+	if s == "wallhit": hand = maxf(hand, smoothstep(0.0, 0.08, hero.state_t))
+	if hero.lift_w > 0.01: v["h"].x += 34.0 * hero.lift_w; v["c"].x += 10.0 * hero.lift_w
 	_crouch = lerpf(_crouch, 1.0 if low and hero.state_t >= 0.20 else 0.0, 1.0 - exp(-dt * (9.0 if low else 25.0)))
 	_narrow = lerpf(_narrow, 0.62 if low else 1.0, 1.0 - exp(-dt * 16.0))
 	if low:
@@ -514,7 +524,7 @@ func pose(dt: float, clip: bool) -> void:
 				var stay: Vector3 = _plant[n] - mine; stay.y = 0.0
 				move = stay.lerp(move, go) + Vector3.UP * sin(PI * go) * 0.05
 				_hop_up[n] = 0.0
-			elif clip and s in ["idle", "perch"]: # a foot that has to go somewhere is picked up, never dragged
+			elif clip and s in ["idle", "wallstand", "perch"]: # a foot that has to go somewhere is picked up, never dragged
 				var far: float = 0.0 if _feet[n] == Vector3.INF or dt <= 0.0 else Vector2(mine.x - _feet[n].x, mine.z - _feet[n].z).length() / dt
 				_hop_up[n] = lerpf(_hop_up[n], clampf((far - 0.35) * 0.045, 0.0, 0.10) if _melt < 1.0 and hero._land <= 0.0 else 0.0, 1.0 - exp(-dt * 22.0))
 				move.y += _hop_up[n]
@@ -528,6 +538,10 @@ func pose(dt: float, clip: bool) -> void:
 		var hip := Vector3.UP * float(hero.HIP_Y)
 		var here: Vector3 = _to_body * _at["foot" + n] * _unit
 		_soles[n] = hip + hero._tip * (here - hip) if clip else here
+	if hero.lift_w > 0.01:
+		for k in 2:
+			var n: String = ["R", "L"][k]
+			if _id.has("hand" + n): _put("arm" + n, "fore" + n, "hand" + n, skel.global_transform.affine_inverse() * (hero.lift_at[k] as Vector3), hero.lift_w, 1.0)
 	if _touch > 0.01 or hand > 0.01:
 		var into := skel.global_transform.affine_inverse() * hero.global_transform
 		if _touch > 0.01:
