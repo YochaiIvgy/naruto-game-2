@@ -3,9 +3,12 @@ extends RefCounted
 ## Every bone chain is a string of weights with gravity, air, its own weight lagging behind the body,
 ## a fixed length (so nothing ever stretches) and the head and back in its way.
 const STEP := 1.0 / 120.0
+const FABRIC := ["wear", "sleeve", "hem"]
 const TAILS := ["ponytail", "ribbon", "muffler"]
 #                 pull to rest shape, how far a joint bends, air grip, flutter, gravity, slowing down
-const HAIR := {"pull": 0.050, "bend": 0.38, "air": 0.62, "flutter": 0.20, "fall": 1.5, "slow": 11.0, "lag": 0.45}
+const HAIR := {"pull": 0.034, "bend": 0.62, "air": 0.80, "flutter": 0.34, "fall": 1.5, "slow": 11.0, "lag": 0.45}
+## The jacket hem, the cuffs of the sleeves and of the trousers: his model has bones for them that no move ever used.
+const CLOTH := {"pull": 0.030, "bend": 0.62, "air": 1.25, "flutter": 0.60, "fall": 1.0, "slow": 8.0, "lag": 0.55}
 const TAIL := {"pull": 0.0012, "bend": 0.70, "air": 1.9, "flutter": 0.42, "fall": 9.8, "slow": 5.0, "lag": 0.40}
 
 var skel: Skeleton3D
@@ -17,6 +20,7 @@ var _speed := Vector3.ZERO
 var _was := Vector3.INF
 var _left := 0.0
 var _time := 0.0
+var swing := {}                # how far each kind hangs away from its own shape right now, in degrees
 
 
 func _init(s: Skeleton3D, head: int, neck: int, hips: int) -> void:
@@ -28,6 +32,7 @@ func _init(s: Skeleton3D, head: int, neck: int, hips: int) -> void:
 func _kind(i: int) -> String:
 	var n := skel.get_bone_name(i).to_lower()
 	for t: String in TAILS: if t in n: return "tail"
+	for t: String in FABRIC: if t in n: return "cloth"
 	return "hair" if "hair" in n else ""
 
 
@@ -49,12 +54,23 @@ func _grow(i: int) -> void:
 	if tip.length() < 0.0001:
 		var last := skel.get_bone_global_rest(at)
 		if bones.size() > 1: tip = last.basis.inverse() * (last.origin - skel.get_bone_global_rest(bones[-2]).origin)
+		elif kind == "cloth": # a cuff points down the limb
+			var way := Vector3.DOWN
+			if "sleeve" in skel.get_bone_name(i).to_lower(): way = Vector3(signf(last.origin.x) * 0.72, -0.69, 0)
+			tip = last.basis.inverse() * (way * 0.10 / maxf(skel.global_basis.get_scale().y, 0.0001))
 		elif _head >= 0: # a single spike points away from the middle of the head
 			var size := skel.global_basis.get_scale().y
 			var middle := skel.get_bone_global_rest(_head).origin + skel.global_basis.inverse() * Vector3.UP * 0.10 
 			tip = last.basis.inverse() * ((last.origin - middle).normalized() * 0.10 / maxf(size, 0.0001))
 	if tip.length() < 0.0001: return
-	chains.append({"bones": bones, "tip": tip, "tail": kind == "tail", "set": TAIL if kind == "tail" else HAIR, "p": [], "o": [], "seed": chains.size() * 2.39})
+	chains.append({"bones": bones, "tip": tip, "tail": kind == "tail", "out": _outward(i) if kind == "cloth" else Vector3.ZERO, "set": TAIL if kind == "tail" else CLOTH if kind == "cloth" else HAIR, "p": [], "o": [], "seed": chains.size() * 2.39})
+
+
+## Away from the body, for a flap of the jacket: it never swings into him.
+func _outward(i: int) -> Vector3:
+	if not "wear" in skel.get_bone_name(i).to_lower(): return Vector3.ZERO
+	var at := skel.get_bone_global_rest(i).origin * Vector3(1, 0, 1)
+	return (skel.get_bone_global_rest(skel.get_bone_parent(i)).basis.orthonormalized().inverse() * at).normalized()
 
 
 ## Before the body is posed: lets an animation set these bones again, or puts them back in their own shape.
@@ -86,6 +102,7 @@ func step(dt: float) -> void:
 	# read everything first, write afterwards: every write makes the skeleton work out its pose again
 	var parents: Array[Transform3D] = []
 	for c in chains: parents.append(world * skel.get_bone_global_pose(skel.get_bone_parent(c.bones[0])))
+	swing = {}
 	for n in chains.size():
 		var c := chains[n]
 		var base := parents[n]
@@ -134,6 +151,9 @@ func step(dt: float) -> void:
 					out = to - foot
 					if out.length() < 0.135: to = foot + out.normalized() * 0.135
 				var dir: Vector3 = (to - p[i]).normalized()
+				if c.out != Vector3.ZERO:
+					var away: Vector3 = turn * (c.out as Vector3); var into := (dir - rest).dot(away) + 0.05
+					if into < 0.0: dir = (dir - away * into).normalized()
 				var angle := rest.angle_to(dir)
 				var most := 2.6 if c.tail and i == 0 else float(s.bend) # a tail hangs freely from its knot
 				if angle > most and angle < 3.1: dir = rest.slerp(dir, most / angle).normalized()
@@ -147,4 +167,5 @@ func step(dt: float) -> void:
 			var dir: Vector3 = (p[i + 1] - p[i]).normalized()
 			var aimed := (Quaternion(rest, dir) * mine if rest.dot(dir) > -0.999 else mine).normalized()
 			skel.set_bone_pose_rotation(bones[i], (g.inverse() * aimed).normalized())
+			if i == 0: var kind := _kind(bones[0]); swing[kind] = maxf(swing.get(kind, 0.0), rad_to_deg(rest.angle_to(dir)))
 			g = aimed

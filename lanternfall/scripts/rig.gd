@@ -470,13 +470,6 @@ func _pose() -> Dictionary:
 			p = {"hips": Vector3(14, 26, 0), "spine": Vector3(-14, -8, 0), "chest": Vector3(-16, -10, 0), "neck": Vector3(6, -4, 0), "head": Vector3(6, -6, 0),
 				"legR": Vector3(54, 0, 14), "shinR": Vector3(-22, 0, 0), "footR": Vector3(8, 0, 0), "legL": Vector3(12, 0, -16), "shinL": Vector3(-84, 0, 0), "footL": Vector3(34, 0, 0),
 				"armR": Vector3(-46, 0, 44), "foreR": Vector3(16, 0, 0), "armL": Vector3(44, 0, -46), "foreL": Vector3(40, 0, 0), "_ground": true}
-		"swim":
-			var c := sin(idle_t * 4.2)
-			var pull := 0.5 + 0.5 * c
-			p = {"spine": Vector3(4, 0, 0), "chest": Vector3(8, 0, 0), "neck": Vector3(26, 0, 0), "head": Vector3(24, 0, 0)}
-			_both(p, "arm", Vector3(lerpf(158, 62, pull), 0, lerpf(8, 52, pull))); _both(p, "fore", Vector3(lerpf(8, 54, pull), 0, 0))
-			_both(p, "leg", Vector3(lerpf(4, 46, pull), 0, lerpf(4, 26, pull))); _both(p, "shin", Vector3(lerpf(-8, -86, pull), 0, 0)); _both(p, "foot", Vector3(-30, 0, 0))
-			p["_pitch"] = -62.0 * clampf(speed / 3.0, 0.15, 1.0)
 	return p
 
 

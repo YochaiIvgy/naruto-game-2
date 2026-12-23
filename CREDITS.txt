@@ -1,0 +1,6 @@
+Things made by other people that are used in the game
+
+Standing animation (lanternfall/assets/idle.json)
+  From "Idle_Loop" in the Universal Animation Library by Quaternius, https://quaternius.com
+  Licence: CC0 1.0 (public domain), https://creativecommons.org/publicdomain/zero/1.0/
+  Changed: put on another body, feet a little closer together, played slower.

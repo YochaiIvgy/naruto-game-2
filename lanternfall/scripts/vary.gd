@@ -58,7 +58,7 @@ const LAND := [
 	{"m": Vector3(0, -0.09, 0), "c": Vector3(-13, 0, 0), "h": Vector3(16, 0, 0), "aL": Vector3(-34, 24, -10), "hand": Vector3.ONE}]
 #             flavours, strength, how fast it settles in, new one after (from, to) seconds, feet stay planted, legs may change, how far he looks round
 const MOVES := {
-	"idle": [IDLE, 1.0, 2.4, Vector2(2.2, 5.0), true, 1.0], "wallstand": [EASE, 1.0, 2.4, Vector2(2.2, 5.0), true, 0.9], "move": [[], 0.0, 3.0, Vector2(1.1, 2.6), true, 0.85], "swim": [[], 0.0, 3.0, Vector2(2, 4), false, 0.4],
+	"idle": [IDLE, 1.0, 2.4, Vector2(2.2, 5.0), true, 1.0], "wallstand": [EASE, 1.0, 2.4, Vector2(2.2, 5.0), true, 0.9], "move": [[], 0.0, 3.0, Vector2(1.1, 2.6), true, 0.85],
 	"jump": [AIR, 1.0, 11.0, Vector2(9, 9), false, 0.4], "fall": [AIR, 0.9, 6.0, Vector2(0.9, 1.7), false, 0.5], "dive": [AIR, 0.4, 5.0, Vector2(1.0, 2.0), false, 0.3],
 	"leap": [AIR, 0.9, 8.0, Vector2(9, 9), false, 0.3], "hop": [[], 0.0, 10.0, Vector2(9, 9), false, 0.0], "swoop": [[], 0.0, 10.0, Vector2(9, 9), false, 0.0],
 	"wallrun": [[], 0.0, 6.0, Vector2(0.7, 1.5), false, 0.5], "climb": [[], 0.0, 5.0, Vector2(0.8, 1.6), false, 0.2], "cling": [PERCH, 0.6, 3.0, Vector2(1.5, 3.0), false, 0.8],
@@ -205,7 +205,9 @@ func _choose(dt: float) -> void:
 	var s: String = hero.state
 	_time += dt
 	_left -= dt
-	var move: Array = MOVES.get(s, [])
+	var look_of := "wallstand" if s == "idle" and hero.calm > 0.5 else s # at ease on the ground is the same as at ease on a wall
+	var move: Array = MOVES.get(look_of, [])
+	if hero.soar and s in IN_AIR: move = [[], 0.0, 8.0, Vector2(9, 9), false, 0.3]; _left = 0.0 # one clean shape, no arm of its own
 	if s != _was:
 		var flying: bool = _was in ["leap", "hop", "swoop"] and s in ["leap", "hop", "swoop"]
 		if not flying: _left = 0.0
@@ -220,7 +222,7 @@ func _choose(dt: float) -> void:
 		var tree: bool = s in ["leap", "fall", "dive"] and hero._open < 0.5
 		var two: bool = s in ["leap", "fall", "dive"] and hero.pair > 0.5
 		if two: tree = true
-		var got := _pick(BOTH if two else (TREE if tree else move[0]), "both" if two else ("tree" if tree else s), 0 if tree else int(hero.mirror) if s == "perch" else -1)
+		var got := _pick(BOTH if two else (TREE if tree else move[0]), "both" if two else ("tree" if tree else look_of), 0 if tree else int(hero.mirror) if s == "perch" else -1)
 		for k: String in SLOTS: _goal[k] = got.get(k, Vector3.ZERO) * float(move[1])
 	if off:
 		for k: String in SLOTS: _goal[k] = Vector3.ZERO

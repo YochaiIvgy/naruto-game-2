@@ -48,8 +48,17 @@ const IN_AIR := ["jump", "fall", "leap", "dive", "flip", "vault"]
 var _model: Node3D
 const Loose := preload("res://scripts/loose.gd")
 var loose: Loose
+const Cloth := preload("res://scripts/cloth.gd")
+var cloth: Cloth
 const Vary := preload("res://scripts/vary.gd")
 var vary: Vary
+const Poses := preload("res://scripts/poses.gd")
+var poses: Poses               # standing at ease and the flight after the throw
+var calm := 0.0                # 0 his wide stance, 1 standing at ease
+var soar := false              # thrown up by the clone
+var wind := false              # crouched on its hands
+var _soar_w := 0.0
+const CALM_AFTER := 2.2        # seconds in the wide stance before he stands up
 
 
 const MAP := {
@@ -141,6 +150,8 @@ func _build() -> void:
 	_gear()
 	loose = Loose.new(skel, _bone("Head"), _bone("neck"), _bone("Hips"))
 	vary = Vary.new(self)
+	if code == "2nrt": cloth = Cloth.new(self)
+	if _clips and _clips.has_animation("movement/nut0") and vary.ready(): poses = Poses.new(self)
 
 
 func _gear() -> void:
@@ -167,11 +178,16 @@ func land(strength: float) -> void:
 func animate(dt: float) -> void:
 	loose.begin()
 	vary.undo()
+	if state == "wallstand": calm = 1.0
+	elif state == "idle" and state_t > CALM_AFTER and _land <= 0.0 and brace < 0.01 and lift_w < 0.01: calm = minf(1.0, calm + dt / 1.15)
+	else: calm = 0.0
+	_soar_w = lerpf(_soar_w, 1.0 if soar or wind else 0.0, 1.0 - exp(-dt * (24.0 if wind else 14.0)))
 	if not _animate_body(dt):
 		_was_state = state
 		vary.source(dt, state + ":", 0.0 if vary.playing in ["", state + ":"] or not _clips else 0.12, false)
 		vary.pose(dt, false)
 	loose.step(dt)
+	if cloth: cloth.step(dt, loose._speed, skel)
 
 
 ## True when one of his own clips is playing, which gets its differences right there.
@@ -409,7 +425,8 @@ func _play_motion(clip: String, dt: float) -> void:
 	if at >= 0.0: _clips.seek(clampf(at, 0.001, _clips.current_animation_length - 0.001), true)
 	else: _clips.advance(dt * rate)
 	if clip == "jmp0": _fly_pose(dt, fresh)
-	if state == "wallstand": skel.reset_bone_poses(); _coded_bones() # not his fighting stance: straight legs, arms hanging
+	if poses and calm > 0.0: poses.stand(dt, calm)
+	if poses and _soar_w > 0.01 and (wind and state == "perch" or state in ["leap", "fall", "dive", "jump"]): poses.soar(dt, vy, wind, _soar_w)
 	if state in ["hop", "swoop", "kick"]: _zip_pose(clip)
 	_was_state = state
 	_face_hill(dt)
@@ -467,6 +484,7 @@ func _lean(dt: float, up: float) -> void:
 			var open := clampf(-15.0 - vy * 0.45, -30.0, -8.0) if state in ["leap", "dive"] else 0.0
 			goal = Quaternion(Vector3.RIGHT, deg_to_rad(lerpf(clampf(path * 0.55, -30.0, 26.0), open, _open))) # along the curve: up, over, down
 			if pair > 0.0: goal = goal.slerp(Quaternion(Vector3.RIGHT, deg_to_rad(lerpf(-20.0, -32.0, arc_u * 2.0) if arc_u < 0.5 else lerpf(-32.0, -6.0, arc_u * 2.0 - 1.0))), pair)
+			if _soar_w > 0.01: goal = goal.slerp(Quaternion(Vector3.RIGHT, deg_to_rad(-5.0 - 13.0 * clampf(Vector2(world_vel.x, world_vel.z).length() / 16.0, 0.0, 1.0) * (1.0 - smoothstep(4.0, 26.0, -vy)))), _soar_w)
 			goal = Quaternion(Vector3.BACK, clampf(turn * 0.11, -0.38, 0.38)) * goal # leans into a bend of the arc
 			var down := 1.0 - smoothstep(0.03, 0.26, near)
 			if down > 0.0: goal = Quaternion.IDENTITY.slerp(goal, 1.0 - 0.75 * down); goal = Quaternion(Vector3.BACK, deg_to_rad(lean_to * 0.8 * down)) * goal

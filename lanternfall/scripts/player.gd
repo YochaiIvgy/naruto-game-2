@@ -2,7 +2,7 @@ class_name Player
 extends CharacterBody3D
 ## Player movement. The rule everywhere: keep the speed the player earned.
 
-enum S { GROUND, AIR, WALLRUN, CLIMB, DASH, ROLL, VAULT, WATER, SWIM, HOP, PERCH, KICK }
+enum S { GROUND, AIR, WALLRUN, CLIMB, DASH, ROLL, VAULT, WATER, HOP, PERCH, KICK }
 
 const WALK := 2.6
 const RUN := 8.2
@@ -214,9 +214,9 @@ func _physics_process(dt: float) -> void:
 			_through = false
 		elif not _through: _hop_buf = maxf(_hop_buf, 0.12) # nothing marked yet: keep the press until he lands
 	if state == S.VAULT and _hop_buf > 0.0: _hop_buf = maxf(_hop_buf, 0.05)
-	if _hop_buf > 0.0 and target and not (state == S.PERCH and (_through or _t < TOUCH)) and state not in [S.HOP, S.KICK, S.VAULT, S.SWIM] and not (_leaping and _t < 0.10): _start_hop(false)
+	if _hop_buf > 0.0 and target and not (state == S.PERCH and (_through or _t < TOUCH)) and state not in [S.HOP, S.KICK, S.VAULT] and not (_leaping and _t < 0.10): _start_hop(false)
 	_buffer -= dt; _dash_buf -= dt; _dash_cd -= dt; _wall_cd -= dt; _water_cd -= dt; _coyote -= dt; _flip -= dt
-	if _dash_buf > 0.0 and _dash_cd <= 0.0 and state not in [S.VAULT, S.SWIM, S.DASH, S.HOP, S.KICK] and (_air_dash or state in [S.GROUND, S.WATER, S.ROLL]): _start_dash()
+	if _dash_buf > 0.0 and _dash_cd <= 0.0 and state not in [S.VAULT, S.DASH, S.HOP, S.KICK] and (_air_dash or state in [S.GROUND, S.WATER, S.ROLL]): _start_dash()
 	match state:
 		S.GROUND: _ground(dt)
 		S.AIR: _air(dt)
@@ -226,11 +226,10 @@ func _physics_process(dt: float) -> void:
 		S.ROLL: _roll(dt)
 		S.VAULT: _vault(dt)
 		S.WATER: _water(dt)
-		S.SWIM: _swim(dt)
 		S.HOP: _hop()
 		S.PERCH: _hold_perch()
 		S.KICK: _kick_off()
-	if state in [S.GROUND, S.WATER, S.ROLL, S.SWIM]: stamina = minf(STAMINA, stamina + dt * 5.0)
+	if state in [S.GROUND, S.WATER, S.ROLL]: stamina = minf(STAMINA, stamina + dt * 5.0)
 	var lim := World.SIZE * 0.5 - 8.0
 	global_position.x = clampf(global_position.x, -lim, lim)
 	global_position.z = clampf(global_position.z, -lim, lim)
@@ -283,6 +282,7 @@ func _ground(dt: float) -> void:
 	_step_up(dt)
 	move_and_slide()
 	if _obstacle(): return
+	if global_position.y < -0.06 and _over_water(): return
 	if not is_on_floor():
 		if _over_water(): return
 		velocity.y = maxf(get_real_velocity().y, 0.0) * 0.6
@@ -348,7 +348,7 @@ func _call_clone() -> void:
 	_ride = 0.0; _ride_v = velocity.y
 	_twin_t = 0.0; _twin_at = global_position - Vector3.UP * 1.25
 	if twin.code != rig.code: _make_twin()
-	twin.vary._down_t = 9.0
+	twin.vary._down_t = 9.0; twin.state_t = 0.0; twin.calm = 0.0
 	sound.play("poof")
 	_smoke(_twin_at + Vector3.UP * 0.8, 16)
 
@@ -367,7 +367,7 @@ func _on_hands(dt: float) -> void:
 		_ride = -1.0; _thrown = true; _double = true
 		velocity.y = THROW
 		_twin_v = Vector3(h.x, 1.0, h.z)
-		rig.pair = 0.0; rig.load_up = 1.0; rig.fresh_leap()
+		rig.pair = 0.0; rig.load_up = 1.0
 		sound.play("leap", 0.85, 1.0); cam.kick(0.9)
 		var c := global_position
 		fx.ring(c, 2.4, 0.4, Color(1, 0.9, 0.7, 0.9), Vector3.UP)
@@ -785,7 +785,7 @@ func _seek(dt: float) -> void:
 	edges.step(global_position, _look(), dt)
 	if _seek_t > 0.0: return
 	_seek_t = 0.05 if _leaping else 0.04
-	if locked or state == S.SWIM or (_through and state == S.PERCH):
+	if locked or (_through and state == S.PERCH):
 		target = []; return
 	if state in [S.HOP, S.KICK] and _next: return # already chosen
 	var eye := _seek_from() + Vector3.UP
@@ -1749,45 +1749,65 @@ func _roll(dt: float) -> void:
 	elif _t > 0.40: _go(S.GROUND)
 
 
+## Nothing but water under him: no quay, no boat, no beach.
+func _wet() -> bool:
+	if world.height(global_position.x, global_position.z) > -0.08: return false
+	var hit := _ray(global_position + Vector3.UP * 0.5, global_position - Vector3.UP * 0.25)
+	return hit.is_empty() or hit.position.y < -0.04
+
+
 func _over_water() -> bool:
 	if global_position.y > 0.03 or velocity.y > 0.5 or _water_cd > 0.0: return false
-	if world.height(global_position.x, global_position.z) > -0.45: return false
-	var hard := clampf((_peak - global_position.y) / 14.0, 0.1, 1.0)
-	fx.splash(Vector3(global_position.x, 0, global_position.z), hard)
-	sound.play("splash", 1.1 - hard * 0.3)
-	velocity.y = 0.0
+	if not _wet(): return false
+	var drop := _peak - global_position.y
+	var at := Vector3(global_position.x, 0, global_position.z)
+	if state == S.GROUND and drop < 0.6: # walks in from the beach
+		fx.ripple(at, 1.6, 1.4, 0.7); fx.glow_step(at, Vector3.UP)
+	else:
+		var hard := clampf(drop / 14.0, 0.1, 1.0)
+		fx.splash(at, hard); fx.glow_step(at, Vector3.UP)
+		if hard > 0.3: fx.ring(at + Vector3.UP * 0.05, 1.2 + hard * 2.6, 0.55, Fx.CHAKRA)
+		sound.play("splash", 1.1 - hard * 0.3)
+		rig.land(clampf((drop - 1.0) / 16.0, 0.0, 1.0))
+		if hard > 0.6: cam.kick(-hard)
+		global_position.y = 0.0
+	velocity.y = 0.0; _peak = 0.0; _since_land = 0.0
 	_reset_air()
-	_go(S.WATER if _sprint and h.length() > 6.5 else S.SWIM)
+	_go(S.WATER)
 	return true
 
 
+## Water carries him like the ground does, standing still as well: the chakra under his feet holds him.
 func _water(dt: float) -> void:
-	_steer(dt, SPRINT * 0.96 if _sprint else 0.0, 0.8)
-	velocity = Vector3(h.x, 0, h.z)
+	_steer(dt, SPRINT * 0.96 if _sprint else _target(), 0.8)
+	velocity = Vector3(h.x, clampf(-global_position.y * 20.0, 0.0, 2.5), h.z) # comes up out of the shallows instead of sticking to the bottom
 	if _buffer > 0.0:
 		_water_cd = 0.15; fx.splash(global_position, 0.3); _jump(); return
 	_step_up(dt)
 	move_and_slide()
 	if state != S.WATER: return
 	if _obstacle(): return
-	if world.height(global_position.x, global_position.z) > -0.25 or is_on_floor():
-		_peak = global_position.y; _go(S.AIR); return
-	global_position.y = 0.0
-	if h.length() < 5.5: _go(S.SWIM)
+	var deep := world.height(global_position.x, global_position.z)
+	if deep > -0.04: _peak = global_position.y; _go(S.GROUND); return
+	if is_on_floor() and deep < -0.25 and global_position.y > -0.02: _peak = global_position.y; _go(S.AIR); return
+	global_position.y = move_toward(global_position.y, 0.0, dt * 1.5)
+	_peak = 0.0
 
 
-func _swim(dt: float) -> void:
-	h = h.move_toward(_wish * 4.6, 16.0 * dt)
-	var goal := -1.02 + sin(_t * 2.2) * 0.05
-	velocity = Vector3(h.x, clampf((goal - global_position.y) * 6.0, -5, 5), h.z)
-	if _buffer > 0.0 or (_sprint and _wish.length() > 0.5 and _t > 0.25):
-		_water_cd = 0.3
-		if _wish.length() > 0.2: h = _wish.normalized() * 9.0
-		fx.splash(Vector3(global_position.x, 0, global_position.z), 0.4)
-		global_position.y = 0.0
-		_jump(JUMP * (0.9 if _buffer > 0.0 else 0.55)); return
-	move_and_slide()
-	if world.height(global_position.x, global_position.z) > -1.05 and is_on_floor(): _go(S.GROUND)
+## Chakra on the water: flames and rings where he stands, a glow under each foot that is down when he moves.
+func _water_feet(dt: float) -> void:
+	_flame += dt; _pulse += dt
+	if _flame < 0.035: return
+	_flame = 0.0
+	var still := h.length() < 0.7
+	var ring := still and _pulse > 0.9
+	if ring: _pulse = 0.0
+	for k: String in ["footR", "footL"]:
+		var at: Vector3 = rig.socket(k)
+		if at.y > 0.24: continue
+		var on := Vector3(at.x, 0.0, at.z)
+		fx.hold_foot(on, Vector3.UP, ring)
+		if ring: fx.ripple(on, 1.1, 1.9, 0.55)
 
 
 func _land() -> void:
@@ -1826,6 +1846,7 @@ func _on_step(_side: int) -> void:
 			if h.length() > 11.0: fx.dust(foot - Vector3.UP * 0.05, 2, 1.0, _ground_col())
 		S.WATER:
 			fx.water_step(Vector3(foot.x, 0, foot.z), h)
+			fx.glow_step(Vector3(foot.x, 0, foot.z), Vector3.UP)
 			sound.play("splash", randf_range(1.25, 1.7), -7.0)
 		S.CLIMB, S.WALLRUN:
 			fx.glow_step(foot, _n)
@@ -1938,7 +1959,7 @@ func _process(dt: float) -> void:
 			if _skid > 0.0: rig.set_state("skid", 0.06)
 			elif sp > 0.7: rig.set_state("move", 0.10)
 			else: rig.set_state("idle", 0.20)
-		S.WATER: rig.set_state("move", 0.08)
+		S.WATER: rig.set_state("move" if sp > 0.7 else "idle", 0.08 if sp > 0.7 else 0.20)
 		S.AIR:
 			if _ride >= 0.0: rig.set_state("perch", 0.05)
 			elif _hug > 0.0 or _hit_t > 0.0: rig.set_state("wallhit", 0.04)
@@ -1955,11 +1976,11 @@ func _process(dt: float) -> void:
 		S.DASH: rig.set_state("dash", 0.04)
 		S.ROLL: rig.set_state("roll", 0.05)
 		S.VAULT: rig.set_state("flip" if _path_flip else "vault", 0.06)
-		S.SWIM: rig.set_state("swim", 0.18)
 		S.HOP: rig.set_state("leap" if _arc > 0.0 and (_path_len - _t > 0.26 or rig.whole_arc()) else "hop" if _via.is_empty() else "swoop", 0.05 if _arc <= 0.0 else 0.10)
 		S.KICK: rig.set_state("kick", 0.03)
 		S.PERCH: rig.set_state("trunk" if _perch[1] == World.P.TRUNK else "perch", 0.055)
 	rig.over_edge = state == S.VAULT
+	rig.wind = _ride >= 0.0; rig.soar = _thrown and _flip <= 0.0 and state == S.AIR
 	_hit_t -= dt
 	if _ride >= 0.0: var u := _ride / RIDE; rig.brace = sin(PI * clampf(u * 0.9 + 0.1, 0.0, 1.0))
 	elif _hit_t > 0.0 or _hug > 0.0: rig.brace = lerpf(rig.brace, 0.35, 1.0 - exp(-dt * 9.0))
@@ -1974,7 +1995,8 @@ func _process(dt: float) -> void:
 	rig.animate(dt)
 	_show_twin(dt)
 	if _stands: _wall_flames(dt)
+	elif state == S.WATER: _water_feet(dt)
 	var fast := clampf((sp - 12.0) / 5.0, 0.0, 1.0) if state in [S.GROUND, S.AIR, S.DASH, S.WATER, S.HOP, S.KICK] else 0.0
-	var wall := 1.0 if state in [S.WALLRUN, S.CLIMB] and velocity.y > -2.0 else 0.0
+	var wall := 1.0 if state in [S.WALLRUN, S.CLIMB] and velocity.y > -2.0 or state == S.WATER and sp > 6.0 else 0.0
 	fx.trails([rig.socket("handR"), rig.socket("handL"), rig.socket("footR"), rig.socket("footL")], [fast, fast, wall, wall], dt)
 	RenderingServer.global_shader_parameter_set("player_pos", shown)

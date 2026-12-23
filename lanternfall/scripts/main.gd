@@ -82,6 +82,10 @@ func _ready() -> void:
 		add_child(t)
 	elif args.has("--edgecheck"):
 		var t: Node = load("res://scripts/edgecheck.gd").new(); t.main = self; add_child(t)
+	elif args.has("--clothfilm"):
+		var t: Node = load("res://scripts/clothfilm.gd").new(); t.main = self; add_child(t)
+	elif args.has("--standfilm"):
+		var t: Node = load("res://scripts/standfilm.gd").new(); t.main = self; add_child(t)
 	elif args.has("--movefilm"):
 		var t: Node = load("res://scripts/movefilm.gd").new(); t.main = self; add_child(t)
 	elif args.has("--hillfilm"):

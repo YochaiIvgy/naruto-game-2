@@ -44,7 +44,9 @@ func _ready() -> void:
 	var part := 1 if OS.get_cmdline_user_args().has("--part2") else 0
 	for start: Array in [[Vector3(14, 3.4, 84), Vector3(40, 3, -125)], [Vector3(-150, 30, 40), Vector3(-230, 14, 60)], [Vector3(-190, 30, 60), Vector3(-60, 10, 160)], [Vector3(-170, 30, 90), Vector3(-260, 10, -80)]].slice(part * 2, part * 2 + 2):
 		keys([]); p.place(start[0], 0); turn_to(start[1], 1.0); keys(["fwd"]); await ticks(70)
-		for n in 12:
+		for n in 45:
+			if n >= 12 and (trunks > 0 or start[0].y < 10.0): break # goes on through the trees until he has been on a trunk
+			if n in [22, 34]: keys([]); p.place(start[0], 0); turn_to(start[1] + Vector3(n - 28, 0, 28 - n) * 4.0, 1.0); keys(["fwd"]); await ticks(70)
 			main.cam.yaw += rng.randf_range(-0.5, 0.5)
 			if n % 2 == 0: press("hop")
 			else: Input.action_press("launch"); await ticks([4, 4, 60, 110][rng.randi() % 4]); Input.action_release("launch")
