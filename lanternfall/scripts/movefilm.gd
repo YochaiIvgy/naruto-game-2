@@ -23,7 +23,8 @@ func _ready() -> void:
 	p = main.player; main.clock_speed = 0.0; await ticks(30); rig = p.rig
 	filming = DisplayServer.get_name() != "headless"
 	if filming: c = Camera3D.new(); c.fov = 50; main.hud.hide(); add_child(c)
-	await _walls(); await _speed(); await _stop(); await _clone()
+	if "--spires" in OS.get_cmdline_user_args(): await _spires()
+	else: await _walls(); await _speed(); await _stop(); await _clone()
 	print("RESULT  %d failed" % fails); get_tree().quit()
 
 
@@ -152,3 +153,23 @@ func _stop() -> void:
 	check("stands upright on it", not tilt.is_empty() and tilt[-1] < 22, "degrees off straight out %s" % [tilt])
 	check("with both feet on it", not feet.is_empty() and feet[0] > 0.0 and feet[-1] < 0.22, "ankles %s m from the wall" % [feet])
 	check("and runs on from there", went_on == stayed, "%d of %d" % [went_on, stayed])
+
+
+## Holds forward against every rock spire, four sides each: he has to come out on top.
+func _spires() -> void:
+	var up := 0; var tries := 0; var bad := []
+	for i: int in [11, 5, 7, 9]:
+		var s: Vector4 = main.world.spires[i]
+		for side in 2:
+			var d := Vector3.FORWARD.rotated(Vector3.UP, side * PI * 0.5 + i)
+			var at := Vector3(s.x, 0, s.z) - d * (s.w * 1.6 + 6)
+			keys([]); p.place(Vector3(at.x, maxf(main.world.height(at.x, at.z), 0.0) + 0.3, at.z), 0); main.cam.yaw = atan2(-d.x, -d.z); main.cam.snap(); await ticks(20)
+			keys(["fwd", "sprint"]); tries += 1
+			var way := []; var ok := false; var t := 0
+			while t < 440 and not ok:
+				t += 4; await ticks(4); ok = p.global_position.y > s.y - 1.5
+				var now := "%s%s" % [Player.S.keys()[p.state], "*" if p._stands else ""]
+				if way.is_empty() or way[-1][0] != now: way.append([now, snappedf(p.global_position.y, 0.1)])
+			up += int(ok)
+			if not ok: print("   ", [i, side, snappedf(s.y, 0.1), way.slice(0, 14)]); bad.append([i, side, snappedf(s.y, 0.1), way.slice(0, 14)])
+	keys([]); check("climbs the rock spires", up == tries, "%d of %d" % [up, tries])

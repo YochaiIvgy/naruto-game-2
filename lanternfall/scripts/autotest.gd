@@ -102,11 +102,13 @@ func _ready() -> void:
 	await start(Vector3(s.x, w.height(s.x, s.z + s.w * 1.6 + 6) + 0.2, s.z + s.w * 1.6 + 6), 0)
 	hold(["fwd", "sprint"]); await sec(1.0)
 	await snap("rock climb")
-	for i in 12:
-		await sec(0.2)
+	var best := 0.0
+	for i in 48:
+		await sec(0.05)
+		best = maxf(best, p.global_position.y) # up there he runs on, and down the other side
 		if p.stamina < 1.2 and p.state == Player.S.CLIMB: await tap("jump")
 	hold([]); await sec(0.3)
-	check("climb a rock spire", p.global_position.y > s.y - 1.5, "reached %.1f of %.1f" % [p.global_position.y, s.y])
+	check("climb a rock spire", best > s.y - 1.5, "reached %.1f of %.1f" % [best, s.y])
 
 	s = w.spires[0]
 	await start(Vector3(s.x, s.y + 1.5, s.z), 0)
