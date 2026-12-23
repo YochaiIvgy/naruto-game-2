@@ -23,8 +23,9 @@ func _ready() -> void:
 	if DisplayServer.get_name() == "headless":
 		for w: String in ["tap", "half", "held", "jump", "zip", "stop", "stance"]: _measure(w)
 		print("measured"); get_tree().quit(); return
-	for v: float in [PI * 0.70, -PI * 0.5]:
+	for v: float in [PI * 0.70, -PI * 0.5, PI]:
 		view = v
+		await _sheet("legs_%d" % (2 if v == PI else int(v < 0)), ["tapland", "heldland", "zigzag", "walls", "trunk", "cling"])
 		await _sheet("air_%d" % int(v < 0), ["tap", "half", "held", "jump", "zip"])
 		await _sheet("ground_%d" % int(v < 0), ["stop", "turnrun", "hill", "stance", "round"])
 	print("poses saved"); get_tree().quit()
@@ -54,6 +55,7 @@ func _run(h: Hero, t: float) -> void:
 func _play(h: Hero, what: String, i: int, each := Callable()) -> void:
 	h.rotation.y = view; h.vary._rng.seed = 21; h.vary.fixed = -1; h.vary.playing = ""; h.vary._shown.clear(); h.vary._melt = 1.0
 	h._land = 0.0; h.speed = 0.0; h.vy = 0.0; h.accel = 0.0; h.turn = 0.0; h.slope = Vector2.ZERO; h.look = Vector2.ZERO; h.step_u = -1.0; h.side = 1.0; h.kick_lean = Vector2.ZERO; h.hop_tilt = 0.0
+	h.near = 9.0; h.push = -1.0; h.reach = 1.0; h.lean_to = 0.0; h.zip = 0.0
 	h.state = ""; h.set_state("idle", 0.01)
 	for k in 20: h.animate(D)
 	match what:
@@ -61,12 +63,19 @@ func _play(h: Hero, what: String, i: int, each := Callable()) -> void:
 			_run(h, 0.55); h.vy = 14.0; h.set_state("jump", 0.06)
 			for k in i * 6 + 2:
 				h.vy -= 30.0 * D; h.set_state("jump" if h.vy > -2.0 else "fall", 0.1); h.animate(D); if each: each.call(h)
-		"tap", "half", "held":
-			h.load_up = {"tap": 0.0, "half": 0.5, "held": 1.0}[what]; h.vary._led = false
+		"tap", "half", "held", "tapland", "heldland":
+			h.load_up = {"tap": 0.0, "half": 0.5, "held": 1.0, "tapland": 0.0, "heldland": 1.0}[what]; h.vary._led = false
 			h.set_state("perch", 0.05)
 			for k in 6: h.animate(D)
 			h.vy = 30.0 + 20.0 * h.load_up; var top := h.vy
-			for k in int(i * (2.0 * top / 42.0) / 9.0 * 60.0) + 3:
+			var air := int(2.0 * top / 42.0 * 60.0)
+			var stop: int = int(i * air / 9.0) + 3 if not what.ends_with("land") else air + [-14, -7, -2, 1, 4, 8, 13, 19, 26, 60][i]
+			for k in stop:
+				if k >= air:
+					h.near = 9.0; h.set_state("perch", 0.05); h.animate(D)
+					if each: each.call(h)
+					continue
+				if what.ends_with("land"): h.near = (air - k) * D
 				h.vy -= 42.0 * D; h.world_vel = Vector3(0, h.vy, -32); h.set_state("leap" if h.vy > -18.0 else "fall" if h.vy > -24.0 else "dive", 0.05); h.animate(D); if each: each.call(h)
 		"leap":
 			_run(h, 0.55); h.set_state("perch", 0.05)
@@ -79,6 +88,34 @@ func _play(h: Hero, what: String, i: int, each := Callable()) -> void:
 			for k in 14:
 				if h.state_t >= h.hop_len: h.set_state("perch", 0.05)
 				h.animate(D); if each: each.call(h)
+		"zigzag": # to the right off the left foot, a touch, to the left off the right foot, a touch, to the right
+			var k := 0; var shot: int = [4, 9, 15, 18, 21, 26, 32, 36, 39, 44][i]
+			for leg in 3:
+				h.push = -1.0 if leg % 2 == 0 else 1.0; h.reach = -h.push; h.zip = -h.push; h.hop_len = 0.28; h.lean_to = 0.0; h.hop_tilt = 0.0
+				h.state = ""; h.set_state("swoop", 0.05)
+				for q in 17:
+					h.animate(D); if each: each.call(h)
+					k += 1; if k >= shot: return
+				h.kick_lean = Vector2.ZERO; h.set_state("kick", 0.03)
+				for q in 3:
+					h.animate(D); if each: each.call(h)
+					k += 1; if k >= shot: return
+		"trunk":
+			h.side = 1.0 if i < 6 else -1.0; h.lean_to = 57.0 * h.side; h.push = -h.side; h.reach = h.side; h.zip = 0.3 * h.side; h.hop_len = 0.35; h.set_state("hop", 0.05)
+			for k in 21: h.animate(D); if i == 0 and k == 17: return
+			h.set_state("trunk", 0.05)
+			for k in [0, 1, 4, 9, 40, 100, 1, 6, 40, 100][i]: h.animate(D); if each: each.call(h)
+		"walls":
+			var wall: float = [1, 1, 1, -1, -1, -1, 0, 0, 0, 0][i]
+			h.side = wall if wall else 1.0; h.lean_to = 57.0 * wall; h.push = -h.side; h.reach = h.side; h.hop_len = 0.28; h.set_state("swoop", 0.05)
+			for k in 17: h.animate(D); if i % 3 == 0 and i < 9 and k == 14: return
+			h.kick_lean = Vector2(absf(wall), 0.0 if wall or i > 7 else 0.8); h.set_state("kick", 0.03)
+			for k in 1 + i % 3: h.animate(D)
+		"cling":
+			h.set_state("climb", 0.1); h.speed = 10.0
+			for k in 20 + i: h.animate(D)
+			h.set_state("cling", 0.1)
+			for k in i * 5: h.animate(D)
 		"touch":
 			if i < 3: h.kick_lean = [Vector2(1, 0.2), Vector2(0, 0), Vector2(0.6, 0.6)][i]; h.set_state("kick", 0.03); for k in 4: h.animate(D)
 			elif i < 6:
@@ -106,7 +143,7 @@ func _play(h: Hero, what: String, i: int, each := Callable()) -> void:
 
 
 func _measure(what: String) -> void:
-	if what in ["touch", "turnrun", "hill"]: return
+	if what in ["touch", "turnrun", "hill", "walls", "cling"]: return
 	var h: Hero = cast[N - 1]
 	var low := [999.0, 999.0]; var high := [-999.0, -999.0]; var last := []; var most := [0.0, "", 0.0]; var foot := [0.0]
 	var see := func(x: Hero) -> void:

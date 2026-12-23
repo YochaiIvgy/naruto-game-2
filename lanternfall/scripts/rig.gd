@@ -35,6 +35,10 @@ var mirror := false            # left and right swapped, chosen anew for each mo
 var look := Vector2.ZERO       # where he looks compared to where his body points: to the left, up (degrees)
 var wall_gap := 0.42
 var load_up := 0.0             # how long E was held for this leap: 0 a tap, 1 fully loaded
+var push := 0.0                # the foot this leg of a zip pushes off with: -1 left, 1 right, 0 none
+var reach := 1.0               # the foot that touches next
+var lean_to := 0.0             # how far the next surface is tipped, degrees: walls and trunks
+var near := 9.0                # seconds until a leap comes down
 var zip := 0.0                 # which way this leg of a zip goes off: -1 left, 1 right
 var slope := Vector2.ZERO      # how steeply the ground rises to his right, ahead (metres per metre)
 var step_u := -1.0             # 0..1 while he steps round on the spot
@@ -483,6 +487,10 @@ func _reach(p: Dictionary) -> float:
 		var k := a + deg_to_rad(p.get("shin" + n, Vector3.ZERO).x)
 		best = maxf(best, LEG_DROP + THIGH * cos(a) + SHIN * cos(k))
 	return best + FOOT
+
+
+## True when the leap itself also shows how he comes down.
+func whole_arc() -> bool: return false
 
 
 func animate(dt: float) -> void:

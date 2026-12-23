@@ -82,6 +82,11 @@ var _bones: Array[int] = []     # everything but the loose hair and ribbons
 var _old: Array[Quaternion] = []; var _shown: Array[Quaternion] = []
 var _old_hips := Vector3.ZERO; var _shown_hips := Vector3.ZERO
 var _melt := 1.0; var _melt_len := 0.1
+var _legs := {}
+var _soles := {"R": Vector3.ZERO, "L": Vector3.ZERO} # where his feet are, in his own space
+var _plant := {}               # where they came down
+var _down_t := 9.0; var _drop := 0.5; var _fell := 0.0
+var _slow := {}                # his arms take longer to follow
 var _brake := 0.0; var _crouch := 0.0; var _narrow := 1.0
 var _feet := {"R": Vector3.INF, "L": Vector3.INF}; var _hop_up := {"R": 0.0, "L": 0.0}
 var _all := {}                  # every part that is swapped -> bone
@@ -112,6 +117,38 @@ func _init(h: Node3D) -> void:
 	_to_body = Quaternion(Vector3.UP, PI) * t.basis.orthonormalized().get_rotation_quaternion()
 	_unit = t.basis.get_scale().y * h._model.scale.y
 	for s: String in SLOTS: _goal[s] = Vector3.ZERO; _mid[s] = Vector3.ZERO; _now[s] = Vector3.ZERO
+
+
+func is_leg(b: int) -> bool:
+	if _legs.is_empty():
+		for i in _bones: _legs[i] = _under(i, "R") or _under(i, "L")
+	return _legs.get(b, false)
+
+
+func _under(b: int, side: String) -> bool:
+	while b >= 0:
+		if b == _id["leg" + side]: return true
+		b = skel.get_bone_parent(b)
+	return false
+
+
+func _is_arm(b: int) -> bool:
+	while b >= 0:
+		if b == _id["armR"] or b == _id["armL"]: return true
+		b = skel.get_bone_parent(b)
+	return false
+
+
+## Which foot is in front in what he shows now: more than 0 the right one.
+func lead() -> float: return _soles["L"].z - _soles["R"].z
+
+
+## The moves that are not clips turn his hips instead of all of him: takes the tilt along, so nothing jumps.
+func keep_tip(tip: Quaternion) -> void:
+	if _shown.is_empty() or _bones.find(_id["body"]) < 0: return
+	var i := _bones.find(_id["body"])
+	var above := skel.get_bone_global_pose(skel.get_bone_parent(_id["body"])).basis.orthonormalized().get_rotation_quaternion()
+	_shown[i] = (above.inverse() * (_to_body.inverse() * tip * _to_body) * above * _shown[i]).normalized()
 
 
 func ready() -> bool:
@@ -182,6 +219,22 @@ func _choose(dt: float) -> void:
 		_touching = not _touching if _rng.randf() < 0.75 else _touching
 		_touch_left = _rng.randf_range(0.25, 0.9); _new_touch()
 	_touch = lerpf(_touch, 1.0 if s == "wallrun" and _touching and not off else 0.0, 1.0 - exp(-dt * 13.0))
+
+
+## Legs belong together in the air: no foot far out to the side. On a touch the knee gives and the foot is right under him.
+func _tidy(s: String) -> void:
+	var up := _to_body.inverse() * Vector3.UP / _unit
+	for n: String in ["R", "L"]:
+		var side := 1.0 if n == "R" else -1.0
+		var at: Vector3 = _at["foot" + n]
+		var x: float = (_to_body * at * _unit).x
+		var most := 0.16 if s in ["hop", "swoop", "kick"] else 0.19
+		var goal := side * clampf(x * side, -0.02, most)
+		var to := at + _to_body.inverse() * Vector3(goal - x, 0, 0) / _unit
+		if s == "kick" and side == signf(hero.reach):
+			to = _to_body.inverse() * Vector3(side * 0.05, 0, 0) / _unit + to - _to_body.inverse() * Vector3(goal, 0, 0) / _unit
+			to += up * 0.16
+		if to.distance_to(at) * _unit > 0.004: _put("leg" + n, "shin" + n, "foot" + n, to, 1.0, -1.0)
 
 
 func _new_touch() -> void:
@@ -289,7 +342,13 @@ func source(dt: float, key: String, melt: float, clip: bool) -> void:
 			if before == "move" and _p: _twin = _p["shinL"].dot(_dir(Vector3.FORWARD)) > _p["shinR"].dot(_dir(Vector3.FORWARD)) # the knee that is up in the run stays up
 			elif before in ["perch", "trunk", "kick", "hop", "swoop"]: _led = not _led; _twin = _led # left, right, left, from tree to tree
 			else: _twin = false
-		elif s not in IN_AIR: _twin = false
+		elif s not in IN_AIR:
+			var stands := key.ends_with(":nut0")
+			if stands and not playing.ends_with(":nut0") and before != "": # he stands with the foot in front that is in front already
+				_twin = lead() > 0.0
+				if before not in ["move", "skid", "dash", "trunk", "cling"]: _come_down(before)
+			elif not stands: _twin = false
+		if s in IN_AIR and before in ["perch", "trunk", "kick"] and hero.lean_to != 0.0: _twin = hero.lean_to < 0.0 # the foot next to the trunk goes first
 		if fixed >= 0 and s in IN_AIR: _twin = fixed % 2 == 1
 		playing = key
 		if (melt > 0.0 or twin != _twin) and _shown.size() == _bones.size():
@@ -298,18 +357,33 @@ func source(dt: float, key: String, melt: float, clip: bool) -> void:
 	if clip and _twin and _all: _mirror(1.0)
 	_melt = minf(1.0, _melt + dt / _melt_len)
 	var w := smoothstep(0.0, 1.0, _melt)
+	var late := 1.0
+	if _down_t < 0.30 and _drop >= 0.0: late = smoothstep(0.02, 0.28, _down_t) # the arms swing in after the rest
 	_shown.resize(_bones.size())
-	if w < 1.0:
+	if w < 1.0 or late < 1.0:
+		if _slow.is_empty(): for b in _bones: _slow[b] = _is_arm(b)
 		for i in _bones.size():
 			var q := skel.get_bone_pose_rotation(_bones[i])
 			_saved.append([_bones[i], q])
-			_shown[i] = _old[i].slerp(q, w)
+			_shown[i] = _old[i].slerp(q, minf(w, late) if _slow[_bones[i]] else w)
 			skel.set_bone_pose_rotation(_bones[i], _shown[i])
 		_shown_hips = _old_hips.lerp(skel.get_bone_pose_position(_id["body"]), w)
 		skel.set_bone_pose_position(_id["body"], _shown_hips)
 	else:
 		for i in _bones.size(): _shown[i] = skel.get_bone_pose_rotation(_bones[i])
 		_shown_hips = skel.get_bone_pose_position(_id["body"])
+
+
+## His feet stay where they came down, he sinks over them, and only then steps into his stance.
+func _come_down(from: String) -> void:
+	_down_t = 0.0
+	_drop = clampf(-_fell / 36.0, 0.25, 1.0) if from in IN_AIR else 0.45
+	for n: String in ["R", "L"]:
+		var side := 1.0 if n == "R" else -1.0
+		var p: Vector3 = _soles[n]
+		_plant[n] = Vector3(side * clampf(p.x * side, 0.07, 0.17), 0.0, clampf(p.z, -0.40, 0.36))
+	var first := minf(_plant["R"].z, _plant["L"].z) # never on his knees: the front foot is always ahead of him
+	for n: String in ["R", "L"]: _plant[n].z = minf(_plant[n].z + minf(0.0, -0.22 - first), 0.30)
 
 
 func pose(dt: float, clip: bool) -> void:
@@ -348,6 +422,13 @@ func pose(dt: float, clip: bool) -> void:
 	if clip and s in ["idle", "skid"]:
 		v["b"].x += _brake * (13.0 if s == "skid" else 7.0); v["m"] += Vector3(0, -0.07, -0.05) * _brake
 		v["c"].x -= _brake * 5.0; v["aR"].y += _brake * 14.0; v["aL"].y += _brake * 14.0
+	# coming down: sinks deep over the feet and rises into the stance
+	_down_t += dt
+	if s in IN_AIR: _fell = hero.vy
+	if _down_t < 0.45 and not (clip and planted and s != "move"): _down_t = 9.0
+	if _down_t < 0.45:
+		var deep := smoothstep(0.0, 0.07, _down_t) * (1.0 - smoothstep(0.10, 0.40, _down_t)) * _drop
+		v["m"] += Vector3(0, -0.17, -0.05) * deep; v["c"].x -= 20.0 * deep; v["h"].x += 14.0 * deep
 	# hills: into the slope going up, sitting back going down, soles flat on it
 	var hill: Vector2 = hero.slope if clip and s in ["idle", "move", "skid"] and not off else Vector2.ZERO
 	if hill.length() < 0.03: hill = Vector2.ZERO
@@ -386,7 +467,13 @@ func pose(dt: float, clip: bool) -> void:
 			var to: Vector3 = _p["foot" + n]
 			var mine := _to_body * to * _unit # in his own space, metres
 			var move := Vector3(mine.x * (_narrow - 1.0), step[n] * 0.17, mine.z * (_narrow - 1.0)) + Vector3(side * 0.05 * step[n], hill.x * mine.x - hill.y * mine.z, 0)
-			if clip and s in ["idle", "perch"]: # a foot that has to go somewhere is picked up, never dragged
+			if _down_t < 0.45:
+				var front: bool = _plant[n].z < _plant["L" if n == "R" else "R"].z
+				var go := smoothstep(0.24, 0.42, _down_t) if front else smoothstep(0.12, 0.30, _down_t) # the back foot steps first
+				var stay: Vector3 = _plant[n] - mine; stay.y = 0.0
+				move = stay.lerp(move, go) + Vector3.UP * sin(PI * go) * 0.05
+				_hop_up[n] = 0.0
+			elif clip and s in ["idle", "perch"]: # a foot that has to go somewhere is picked up, never dragged
 				var far: float = 0.0 if _feet[n] == Vector3.INF or dt <= 0.0 else Vector2(mine.x - _feet[n].x, mine.z - _feet[n].z).length() / dt
 				_hop_up[n] = lerpf(_hop_up[n], clampf((far - 0.35) * 0.045, 0.0, 0.10) if _melt < 1.0 and hero._land <= 0.0 else 0.0, 1.0 - exp(-dt * 22.0))
 				move.y += _hop_up[n]
@@ -395,6 +482,11 @@ func pose(dt: float, clip: bool) -> void:
 			if move.length() > 0.001 or shift.length() * _unit > 0.0005 or v["b"].length() > 0.05:
 				_put("leg" + n, "shin" + n, "foot" + n, to + _to_body.inverse() * move / _unit, 1.0, -1.0)
 			_e["foot" + n] = _to_body.inverse() * Quaternion.from_euler(Vector3(atan(hill.y), 0, atan(hill.x))) * _to_body if hill != Vector2.ZERO else Quaternion.IDENTITY
+	if clip and s in ["hop", "swoop", "kick", "leap", "fall", "dive", "jump"] and not off: _tidy(s)
+	for n: String in ["R", "L"]:
+		var hip := Vector3.UP * float(hero.HIP_Y)
+		var here: Vector3 = _to_body * _at["foot" + n] * _unit
+		_soles[n] = hip + hero._tip * (here - hip) if clip else here
 	if _touch > 0.01 or hand > 0.01:
 		var into := skel.global_transform.affine_inverse() * hero.global_transform
 		if _touch > 0.01:

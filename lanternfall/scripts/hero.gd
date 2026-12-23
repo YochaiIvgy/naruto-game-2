@@ -31,6 +31,7 @@ var _out := 0.0
 var _bank := 0.0
 var _zip := 0.0
 var _air_t := 0.1
+var _off := 0.0; var _in := 0.0 # how much he still pushes off, and how much he already reaches
 var _v0 := 15.0                # how fast he went up when this flight began
 var _held_for := 1.0           # 0 = the tree jump: leaning into it, arms back, one long stride. 1 = the open jump
 var _open := 1.0
@@ -175,6 +176,7 @@ func _animate_body(dt: float) -> bool:
 			return true
 		if _last_clip != "":
 			_clips.stop()
+			vary.keep_tip(_tip)
 			skel.reset_bone_poses()
 			_tip = Quaternion.IDENTITY
 			_model.quaternion = Quaternion(Vector3.UP, PI)
@@ -254,13 +256,13 @@ func _motion() -> String:
 	match state:
 		"climb", "wallrun": return "run1" # the normal run, leaned onto the wall
 		"idle", "move":
-			if _land > 0.0 and speed < 3.0: return "lan0"
+			if _land > 0.0 and speed < 3.0: return "nut0"
 			return "run1" if state == "move" else "nut0"
 		"skid": return "nut0"
 		"jump", "fall", "leap", "dive", "flip", "vault": return "jmp0"
-		"hop", "swoop": return "dsh0l" if state_t < hop_len * 0.74 else "lan0"
-		"perch", "trunk": return "lan0" if state_t < 0.24 else "nut0"
-		"kick", "cling": return "lan0"
+		"hop", "swoop": return "dsh0l"
+		"perch": return "nut0"
+		"kick": return "run1"
 		"dash": return "dsh0s" if state_t <= 0.075 else "dsh0l"
 	return ""
 
@@ -272,11 +274,45 @@ func _moment(dt: float) -> float:
 			var to := lerpf(0.31, 0.18, clampf(vy / 15.0, 0.0, 1.0)) if vy > 0.0 else lerpf(0.31, 0.37, clampf(-vy / 24.0, 0.0, 1.0)) # later on his hands come up in front of his face
 			_air_t += clampf((to + sin(idle_t * 2.3) * 0.018 - _air_t) * 9.0, -1.2, 1.9) * dt
 			return _air_t
-		"hop", "swoop": return 0.235 - _zip * 0.10 + sin(state_t * 9.0) * 0.008 if state_t < hop_len * 0.74 else 0.30
-		"perch", "trunk": if state_t < 0.24: return 0.15 + state_t * 0.95
-		"kick": return 0.13
-		"cling": return 0.20 + sin(idle_t * 2.0) * 0.012
+		"hop", "swoop", "kick": return 0.14 # see _zip_pose
 	return -1.0
+
+
+func whole_arc() -> bool: return _clips != null
+
+
+## Shows one moment of a clip, mixed into what he shows now.
+func _add(clip: String, t: float, much: float) -> void:
+	if much < 0.01: return
+	var bones: Array[int] = vary._bones
+	var was: Array[Quaternion] = []
+	if much < 0.99: for b in bones: was.append(skel.get_bone_pose_rotation(b))
+	var hips := skel.get_bone_pose_position(_hips)
+	_clips.play("movement/" + clip, 0.0); _clips.seek(t, true)
+	if much < 0.99:
+		for i in bones.size(): skel.set_bone_pose_rotation(bones[i], was[i].slerp(skel.get_bone_pose_rotation(bones[i]), much))
+		skel.set_bone_pose_position(_hips, hips.lerp(skel.get_bone_pose_position(_hips), much))
+
+
+const STRIKE_L := 0.004; const STRIKE_R := 0.2205 # the moments of his run in which the left and the right foot come down
+
+## A zip is one bound of his run: pushes off with one foot and stretches it out behind him, flies with his body leaning the
+## way he goes, and brings the next foot forward for the touch.
+func _zip_pose(clip: String) -> void:
+	var next: float = STRIKE_R if reach > 0.0 else STRIKE_L
+	if state == "kick":
+		_off = 0.0; _in = 1.0
+		_add("run1", next + lerpf(0.03, 0.115, clampf(state_t / 0.045, 0.0, 1.0)), 1.0)
+	else:
+		_off = 0.0 if push == 0.0 else 1.0 - smoothstep(0.045, clampf(hop_len * 0.6, 0.09, 0.19), state_t)
+		_in = 1.0 - smoothstep(0.015, clampf(hop_len * 0.5, 0.06, 0.15), hop_len - state_t)
+		var way: float = zip if absf(zip) > 0.3 or push == 0.0 else -push * 0.7
+		_zip = lerpf(_zip, clampf(way * 1.6, -1.0, 1.0), 0.45)
+		_add("dsh0l", 0.143, 1.0)
+		_add("dsh0l", 0.343, 0.5 - 0.5 * _zip)
+		if push != 0.0: _add("run1", (STRIKE_R if push > 0.0 else STRIKE_L) + 0.172, _off)
+		_add("run1", next, _in)
+	_clips.play("movement/" + clip, 0.0)
 
 
 ## Every angle of an arc has its own look. A tapped E is the run carried through the air: pushes off in full stride, gathers
@@ -288,15 +324,23 @@ func _fly_pose(dt: float, fresh: bool) -> void:
 	if fresh or _was_state != "leap" and state == "leap": _v0 = maxf(vy, 12.0)
 	var to := _held_for * (1.0 - 0.8 * smoothstep(9.0, 30.0, -vy))
 	_open = to if fresh else lerpf(_open, to, 1.0 - exp(-dt * 9.0))
-	if _open > 0.985: return
+	var down := 1.0 - smoothstep(0.03, 0.30, near) # the last moment before he comes down: the front leg goes for the spot
+	if _open > 0.985 and down <= 0.0: return
 	var bones: Array[int] = vary._bones
 	var jump: Array[Quaternion] = []
 	for b in bones: jump.append(skel.get_bone_pose_rotation(b))
 	var hips := skel.get_bone_pose_position(_hips)
 	var u := smoothstep(0.0, 1.0, clampf((_v0 - vy) / (2.0 * _v0), 0.0, 1.0))
-	_clips.play("movement/run1", 0.0); _clips.seek(0.004 + 0.205 * u, true)
+	_clips.play("movement/run1", 0.0); _clips.seek(lerpf(0.004 + 0.205 * u, 0.236, down), true)
 	for i in bones.size(): skel.set_bone_pose_rotation(bones[i], skel.get_bone_pose_rotation(bones[i]).slerp(jump[i], _open))
 	skel.set_bone_pose_position(_hips, skel.get_bone_pose_position(_hips).lerp(hips, _open))
+	if down * _held_for > 0.01: # after a big jump both legs come down, nearly side by side
+		var now: Array[Quaternion] = []
+		for b in bones: now.append(skel.get_bone_pose_rotation(b))
+		var at := skel.get_bone_pose_position(_hips)
+		_clips.play("movement/jmp0", 0.0); _clips.seek(0.635, true)
+		for i in bones.size(): skel.set_bone_pose_rotation(bones[i], now[i].slerp(skel.get_bone_pose_rotation(bones[i]), down * _held_for) if vary.is_leg(bones[i]) else now[i])
+		skel.set_bone_pose_position(_hips, at)
 	_clips.play("movement/jmp0", 0.0)
 
 
@@ -305,14 +349,14 @@ func _melt(was: String, clip: String) -> float:
 	var from := was.get_slice(":", 0)
 	if from == "" or from == state and was.get_slice(":", 1) == clip: return 0.0
 	match state:
-		"idle": return 0.07 if clip == "lan0" else (0.34 if from in ["move", "skid"] else 0.22)
+		"idle": return 0.34 if from in ["move", "skid"] else (0.22 if from in ["perch", "idle"] else 0.08)
 		"skid": return 0.14
 		"move": return 0.16 if from in ["idle", "perch"] else 0.12
 		"jump", "leap", "flip": return 0.12
-		"kick": return 0.035
+		"kick": return 0.03
 		"dash": return 0.04
-		"hop", "swoop": return 0.07
-		"perch", "trunk": return 0.07 if clip == "lan0" else 0.24
+		"hop", "swoop": return 0.06 if from in ["kick", "hop", "swoop"] else 0.07
+		"perch": return 0.08
 	return 0.13
 
 
@@ -323,17 +367,18 @@ func _play_motion(clip: String, dt: float) -> void:
 	if clip != _last_clip:
 		if _last_clip == "": skel.reset_bone_poses()
 		_clips.play("movement/" + clip, 0.0)
+		if clip == "run1" and state == "move" and _was_state != "idle": _clips.seek(STRIKE_R if vary.lead() > 0.0 else STRIKE_L, true) # runs on with the foot that is in front
 		_last_clip = clip
 	var rate := 1.0
 	if clip == "dsh0s": rate = _clips.current_animation_length / 0.075
 	if clip == "dsh0l": rate = _clips.current_animation_length / 0.115
 	if clip == "run1": rate = clampf(speed / 8.0, 0.55, 1.6)
 	if clip == "lan0": rate = 0.43 / lerpf(0.16, 0.42, impact)
-	_zip = lerpf(_zip, zip, 1.0 - exp(-dt * 22.0))
 	var at := _moment(dt)
 	if at >= 0.0: _clips.seek(clampf(at, 0.001, _clips.current_animation_length - 0.001), true)
 	else: _clips.advance(dt * rate)
 	if clip == "jmp0": _fly_pose(dt, fresh)
+	if state in ["hop", "swoop", "kick"]: _zip_pose(clip)
 	_was_state = state
 	vary.source(dt, state + ":" + clip, _melt(vary.playing, clip), true)
 	# Removing Storm root travel also removes crouch height. Restore sole contact.
@@ -360,13 +405,17 @@ func _lean(dt: float, up: float) -> void:
 		"trunk": goal = Quaternion(Vector3.BACK, deg_to_rad(56.0 * side)); out = 0.39
 		"kick":
 			goal = Quaternion.from_euler(Vector3(deg_to_rad(-34.0 * maxf(kick_lean.y, 0.0)), 0, deg_to_rad(58.0 * side * kick_lean.x)))
-			out = 0.40 * absf(kick_lean.x)
+			out = lerpf(-0.25, 0.05, clampf(maxf(absf(kick_lean.x), kick_lean.y), 0.0, 1.0))
 		"leap", "dive", "fall", "jump":
 			var path := rad_to_deg(atan2(vy, maxf(Vector2(world_vel.x, world_vel.z).length(), 6.0)))
 			var open := clampf(-15.0 - vy * 0.45, -30.0, -8.0) if state in ["leap", "dive"] else 0.0
 			goal = Quaternion(Vector3.RIGHT, deg_to_rad(lerpf(clampf(path * 0.55, -30.0, 26.0), open, _open))) # along the curve: up, over, down
-		"hop", "swoop": goal = Quaternion(Vector3.BACK, deg_to_rad(-15.0 * _zip)) * Quaternion(Vector3.RIGHT, deg_to_rad(clampf(hop_tilt * 0.8, -38.0, 38.0))); out = 0.30
-	var f := 1.0 - exp(-dt * 20.0)
+			var down := 1.0 - smoothstep(0.03, 0.26, near)
+			if down > 0.0: goal = Quaternion.IDENTITY.slerp(goal, 1.0 - 0.75 * down); goal = Quaternion(Vector3.BACK, deg_to_rad(lean_to * 0.8 * down)) * goal
+		"hop", "swoop":
+			goal = Quaternion(Vector3.BACK, deg_to_rad(-17.0 * _zip * (1.0 - _in) + lean_to * 0.7 * _in)) * Quaternion(Vector3.RIGHT, deg_to_rad(clampf(hop_tilt * 0.8, -38.0, 38.0) * (1.0 - 0.6 * maxf(_in, _off))))
+			out = lerpf(0.30, -0.10, maxf(_in, _off))
+	var f := 1.0 - exp(-dt * (34.0 if state in ["hop", "swoop", "kick"] else 20.0))
 	_tip = _tip.slerp(goal, f)
 	_out = lerpf(_out, out, f)
 	# leans into a turn, with his feet staying where they are

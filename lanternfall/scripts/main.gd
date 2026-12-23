@@ -80,6 +80,10 @@ func _ready() -> void:
 		var t: Node = load("res://scripts/posefilm.gd").new()
 		t.main = self
 		add_child(t)
+	elif args.has("--legcheck"):
+		var t: Node = load("res://scripts/legcheck.gd").new(); t.main = self; add_child(t)
+	elif args.has("--legfilm"):
+		var t: Node = load("res://scripts/legfilm.gd").new(); t.main = self; add_child(t)
 	elif args.has("--posecheck"):
 		var t: Node = load("res://scripts/posecheck.gd").new()
 		t.main = self

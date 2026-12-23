@@ -91,6 +91,7 @@ var _old_target := []            # what was marked just before, for presses that
 var _clear_t := 9.0              # time since the marked spot was last in clear view
 var _hop_dir := Vector3.FORWARD
 var _hop_side := 1.0
+var state_before := S.GROUND
 var _seek_t := 0.0
 var _next := []                  # Q pressed on the way to a spot: where to go after touching it
 var _next_e := false             # and E pressed after that: launch off that one
@@ -887,10 +888,38 @@ func _go_on() -> void:
 
 
 var _zip_from := Vector3.ZERO
+var _on_foot := false          # this leg starts from a touch, so the foot is already chosen
+
+## Which foot pushes and which one touches next. Off to the right he pushes with the left foot, off a wall with the foot
+## on that side, and straight on they take turns.
+func _choose_feet(leg: Vector3) -> void:
+	var flat := leg * Vector3(1, 0, 1)
+	var dir := flat.normalized() if flat.length() > 0.5 else _hop_dir
+	var front := Vector3(-sin(facing), 0, -cos(facing))
+	if _on_foot: rig.push = rig.reach
+	elif state_before in [S.AIR, S.DASH]: rig.push = 0.0
+	else: rig.push = -1.0 if front.signed_angle_to(dir, Vector3.UP) < 0.0 else 1.0
+	rig.lean_to = 0.0
+	rig.reach = -rig.push if rig.push != 0.0 else -signf(rig.reach)
+	var n := Vector3.UP
+	var on := dir
+	if _via:
+		n = _via[1]
+		var to: Vector3 = ((_route[0][0] if _route else _perch[0]) - _via[0]) * Vector3(1, 0, 1)
+		if to.length() > 0.5: on = to.normalized()
+		var turn := dir.signed_angle_to(on, Vector3.UP)
+		if absf(turn) > 0.18: rig.reach = 1.0 if turn > 0.0 else -1.0
+	elif _perch[1] == World.P.TRUNK: n = _n
+	if n.y < 0.5:
+		var beside := n.dot(on.cross(Vector3.UP))
+		if absf(beside) > 0.35: rig.reach = -signf(beside); rig.lean_to = 57.0 * rig.reach * absf(beside)
+	_on_foot = false
+
 
 ## Every leg of a zigzag has its own lean: to the right when it goes off to the right of the way to the goal, to the left
 ## when it goes left, and the sharper the angle the more. A straight zip leans the way he turns for it.
 func _lean_into(leg: Vector3) -> void:
+	_choose_feet(leg)
 	var way: Vector3 = (_perch[0] - _zip_from) * Vector3(1, 0, 1)
 	var flat := leg * Vector3(1, 0, 1)
 	if flat.length() < 1.0 or way.length() < 1.0: rig.zip = 0.0; return
@@ -900,7 +929,7 @@ func _lean_into(leg: Vector3) -> void:
 
 
 func _start_hop(through: bool) -> void:
-	_zip_from = global_position
+	_zip_from = global_position; _on_foot = false; state_before = state
 	var air := state in [S.AIR, S.DASH]
 	_hop_buf = 0.0
 	if not through: _launch_buf = 0.0
@@ -1342,6 +1371,7 @@ func _kick_off() -> void:
 
 
 func _touch_down() -> void:
+	_on_foot = true
 	kicks += 1
 	_go(S.KICK)
 	var n: Vector3 = _via[1]
@@ -1639,6 +1669,7 @@ func _process(dt: float) -> void:
 	rig.turn = _turn
 	rig.accel = _accel
 	rig.world_vel = velocity if state != S.VAULT else _after
+	rig.near = _path_len - _t if state == S.HOP and _arc > 0.0 else 9.0
 	if state == S.HOP and _arc > 0.0: # the end of an arc: he points where he is really heading, and tucks right before he lands
 		rig.hop_len = minf(rig.hop_len, 0.26); rig.hop_tilt = clampf(velocity.normalized().y * 40.0, -40.0, 30.0)
 	match state:
@@ -1659,7 +1690,7 @@ func _process(dt: float) -> void:
 		S.ROLL: rig.set_state("roll", 0.05)
 		S.VAULT: rig.set_state("flip" if _path_flip else "vault", 0.06)
 		S.SWIM: rig.set_state("swim", 0.18)
-		S.HOP: rig.set_state("leap" if _arc > 0.0 and _path_len - _t > 0.26 else "hop" if _via.is_empty() else "swoop", 0.05 if _arc <= 0.0 else 0.10)
+		S.HOP: rig.set_state("leap" if _arc > 0.0 and (_path_len - _t > 0.26 or rig.whole_arc()) else "hop" if _via.is_empty() else "swoop", 0.05 if _arc <= 0.0 else 0.10)
 		S.KICK: rig.set_state("kick", 0.03)
 		S.PERCH: rig.set_state("trunk" if _perch[1] == World.P.TRUNK else "perch", 0.055)
 	rig.animate(dt)

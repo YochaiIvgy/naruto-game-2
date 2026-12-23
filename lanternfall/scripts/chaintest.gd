@@ -59,7 +59,9 @@ func _physics_process(dt: float) -> void:
 	if p.state == Player.S.AIR and p._leaping and p._t > 0.3:
 		air_n += 1
 		if p.target: air_ok += 1
-	if _calm > 4 and p.get_slide_collision_count() and p.state == Player.S.AIR: bumps += 1; _calm = 0
+	if p.get_slide_collision_count() and p.state == Player.S.AIR: # sliding along something, however long it takes
+		if _calm > 4: bumps += 1
+		_calm = 0
 	if _calm > 4:
 		fastest = maxf(fastest, v.length())
 		var c := (v - _wasv).length()
