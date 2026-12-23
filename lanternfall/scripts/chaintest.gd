@@ -103,25 +103,26 @@ func mash(g: Callable) -> void:
 			Input.action_release("launch"); Input.action_release("jump")
 			check("%s, %s" % [["mashing E", "mashing E and Space", "holding E"][way], place[0]], pushes == 0 and most <= 1 and longest < 560, "pushed up in the air %d times, longest in the air %.1f s, launched %d times, touched something %d times" % [pushes, longest / 120.0, leaps, touched])
 	# how big a launch gets: held 0, 0.35 and 1 second
-	var tall: Array = []; var far: Array = []
+	var tall: Array = []; var far: Array = []; var sees: Array = []
 	for hold: int in [3, 50, 110]:
 		var spot: Array = main.world.perches_near(Vector3(14, 9, 40), 40.0).filter(func(q: Array) -> bool: return q[1] == 0 and q[0].y > 9.0)[0]
 		keys([]); p.place(spot[0] + Vector3(0, 0.1, 0), 0.0); main.cam.yaw = 0.0; main.cam.pitch = -0.10; main.cam.snap()
 		p._perch = spot; p._go(Player.S.PERCH); p._through = false; p.lit = false; p.chain = 0; await ticks(20)
 		Input.action_press("launch"); await ticks(1)
-		var a := p.global_position; var high := 0.0; var t := 1; var quick := 0.0
+		var a := p.global_position; var high := 0.0; var t := 1; var up_n := 0; var up_ok := 0
 		while t < 420 and (p.state == Player.S.PERCH or p._leaping):
 			t += 1
 			if t == hold: Input.action_release("launch")
 			await ticks(1); high = maxf(high, p.global_position.y - a.y)
-		tall.append(snappedf(high, 0.1)); far.append(snappedf(((p.global_position - a) * Vector3(1, 0, 1)).length(), 1.0))
-	check("holding E launches bigger", tall[1] > tall[0] + 2.0 and tall[2] > tall[1] + 2.0, "held 0.03, 0.42 and 0.92 s: %s m high, %s m far" % [tall, far])
+			if p._leaping: up_n += 1; up_ok += int(not p.target.is_empty())
+		sees.append(100 * up_ok / maxi(up_n, 1)); tall.append(snappedf(high, 0.1)); far.append(snappedf(((p.global_position - a) * Vector3(1, 0, 1)).length(), 1.0))
+	check("holding E launches bigger", tall[1] > tall[0] + 2.0 and tall[2] > tall[1] + 2.0, "held 0.03, 0.42 and 0.92 s: %s m high, %s m far, a next spot marked %s %% of the way" % [tall, far, sees])
 
 
 func flow_check(label: String) -> void:
 	check(label + ", marks", on_ground == 0 and hidden <= marks * 0.02, "%d marks, %d on the ground, %d out of sight" % [marks, on_ground, hidden])
 	print("   looking for spots in a leap: %.2f ms a tick, %.1f at worst, over 6 ms %d of %d times" % [seek_sum / 1000.0 / maxi(seek_n, 1), seek_top / 1000.0, seek_slow, seek_n])
-	check(label + ", smooth", sharpest < 1.6 and fastest < 110.0, "fastest %.0f m/s, most sudden change %.1f m/s (%s), brushed something %d times, something in reach %d%% of the leap" % [fastest, sharpest, sharp_at, bumps, 100 * air_ok / maxi(air_n, 1)])
+	check(label + ", smooth", sharpest < 1.6 and fastest < 75.0, "fastest %.0f m/s, most sudden change %.1f m/s (%s), brushed something %d times, something in reach %d%% of the leap" % [fastest, sharpest, sharp_at, bumps, 100 * air_ok / maxi(air_n, 1)])
 
 
 func check(n: String, ok: bool, info: String) -> void:
@@ -346,7 +347,7 @@ func part_keys(w: World, g: Callable) -> void:
 		await opening(q[1])
 		var n := 0
 		while p.state in [Player.S.HOP, Player.S.KICK, Player.S.PERCH] and n < 240: n += 1; await ticks(1)
-		check(q[0], p.lit and p._leaping and p.chain == 1 and absf(p.h.length() - Player.LEAP) < 6.0 and p.velocity.y > 30.0, "zip %.2f s, %s, %.0f m/s forward, %.1f up" % [zip, Player.S.keys()[p.state], p.h.length(), p.velocity.y])
+		check(q[0], p.lit and p._leaping and p.chain == 1 and absf(p.h.length() - Player.LEAP) < 6.0 and p.velocity.y > 22.0, "zip %.2f s, %s, %.0f m/s forward, %.1f up" % [zip, Player.S.keys()[p.state], p.h.length(), p.velocity.y])
 	keys([]); p.place(Vector3(14, 3.4, 84), 0); turn_to(Vector3(40, 3, -125), 1.0); keys(["fwd"]); await ticks(90)
 	await press()
 	while p.state in [Player.S.HOP, Player.S.KICK]: await ticks(1)
@@ -534,7 +535,7 @@ func forward_only() -> void:
 	var began := Time.get_ticks_msec()
 	var tried := 0; var back := 0; var stalls := 0; var worst := 0.0; var free := 0; var late := 0; var field := 0
 	var spots: Array = main.world.perches_near(Vector3(-250, 0, 0), 260.0) + main.world.perches_near(Vector3(40, 0, 0), 120.0)
-	var dead := 0; var missed := 0
+	var dead := 0; var missed := 0; var slow_e := 0; var longest_e := 0
 	while tried < 60 and Time.get_ticks_msec() - began < 55000:
 		var q: Array = spots[rng.randi() % spots.size()]
 		var way := Vector3(0, 0, -1).rotated(Vector3.UP, rng.randf() * TAU)
@@ -549,6 +550,9 @@ func forward_only() -> void:
 		if p.target.is_empty() or p.state != Player.S.AIR: continue
 		var a := p.global_position; var h0 := p.h.normalized()
 		Input.action_press("launch" if p.lit else "hop"); await ticks(1); await ticks(1); Input.action_release("launch"); Input.action_release("hop")
+		var wait := 0
+		while p.lit and p.state == Player.S.AIR and wait < 40: wait += 1; await ticks(1) # the press is remembered for a moment
+		if wait: slow_e += 1; longest_e = maxi(longest_e, wait)
 		if p.state != Player.S.HOP:
 			if p.lit: dead += 1; print("   marked, but E did nothing: ", Player.S.keys()[p.state], " at ", p.global_position, " mark ", p.target)
 			continue
@@ -573,7 +577,7 @@ func forward_only() -> void:
 			if back < 6: print("   went backwards %.1f m (%s): from %s going %s to %s by way of %s" % [drop, "E" if p.lit else "Q", a, h0, p._perch[0], plan.map(func(z: Array) -> Vector3: return z[0])])
 		if not first and most < 1.0: stalls += 1; print("   stopped dead %.1f m (%s): from %s going %s to %s by way of %s" % [most, "E" if p.lit else "Q", a, h0, p._perch[0], plan.map(func(z: Array) -> Vector3: return z[0])])
 	keys([])
-	check("what is marked is reached", dead == 0 and missed == 0, "E did nothing %d times, missed the mark %d times" % [dead, missed])
+	check("what is marked is reached", dead == 0 and missed == 0, "E did nothing %d times, missed the mark %d times, answered late %d times, %.2f s at most" % [dead, missed, slow_e, longest_e / 120.0])
 	check("only ever forward", back == 0 and stalls == 0 and field > 15, "%d flights ahead, went backwards %d, stopped dead %d, most backwards %.1f m, %d of %d needed no touch" % [field, back, stalls, worst, free, tried])
 
 

@@ -56,7 +56,7 @@ var _since_land := 9.0
 # Chain jump: Q zips to the marked spot and holds there. E, on the way or any time on the spot, launches off it.
 # From then on E in the air touches the next marked spot and launches straight off that. Anywhere else E is a dash.
 const HOP_RANGE := 38.0
-const LEAP_RANGE := 80.0          # in a leap he comes down much further ahead
+const LEAP_RANGE := 56.0          # in a leap he comes down much further ahead
 const HOP_CONE := 0.60           # how far from the middle of the view a spot can be, radians
 const HOP_SPEED := 56.0
 const LOAD := 0.07              # shortest time spent loading the legs
@@ -69,9 +69,9 @@ const GRACE := 0.80              # a lit chain survives brushing something this 
 const DIVE := 64.0
 const TOUCHES := 12               # only a safety stop: the terrain decides how many there are
 const KICK := 0.045              # time spent on the surface he kicks off
-const LEAP := 42.0               # nearly as fast as Q. E is a leap: forward and up, a hang at the top, then down
-const LEAP_UP := 56.0
-const LEAP_GRAV := 62.0         # high, but quick up and quick down, never floating
+const LEAP := 31.0               # E is a leap: forward and up, a hang at the top, then down
+const LEAP_UP := 29.8
+const LEAP_GRAV := 42.5
 var target := []                 # marked spot
 var target_t := 0.0
 var chain := 0
@@ -107,6 +107,7 @@ const HOLD_FULL := 0.70
 var charge := 0.0                # 0 a tap, 1 fully loaded
 var _held := 0.0
 var _pushing := true             # a move key was already down
+var _left_y := 0.0               # how high the spot was he launched from: the higher above it, the further he sees
 var _hop_v := Vector3.ZERO        # how fast the zigzag really moves him
 var seek_us := 0                 # what looking for spots cost this tick
 var _holding := false            # E has been down since a press that has not launched yet
@@ -322,12 +323,12 @@ func _jump(power := JUMP) -> void:
 func _air(dt: float) -> void:
 	var g := GRAV_DOWN
 	if velocity.y > 0.0: g = GRAV_UP if Input.is_action_pressed("jump") or _t < 0.09 or _flip > 0.0 else GRAV_CUT
-	if _leaping: g = LEAP_GRAV if absf(velocity.y) > 7.0 else 40.0 # one round arc, same way up as down, a touch lighter over the top
+	if _leaping: g = LEAP_GRAV if absf(velocity.y) > 5.4 else 27.0 # one round arc, same way up as down, a touch lighter over the top
 	if absf(velocity.y) < 2.2 and Input.is_action_pressed("jump"): g *= 0.55 # brief hang at the top
-	velocity.y = maxf(velocity.y - g * dt, -72.0 if _leaping else -44.0)
+	velocity.y = maxf(velocity.y - g * dt, -52.0 if _leaping else -44.0)
 	if _wish.length() > 0.05:
 		var cap := maxf(h.length(), (SPRINT * 0.85 if _sprint else RUN) * _wish.length())
-		h = h.move_toward(_wish.normalized() * cap, (50.0 if _leaping else 30.0) * dt)
+		h = h.move_toward(_wish.normalized() * cap, (42.0 if _leaping else 30.0) * dt)
 	else: h = h.move_toward(Vector3.ZERO, (1.5 if _leaping else 5.0) * dt)
 	velocity.x = h.x; velocity.z = h.z
 	_peak = maxf(_peak, global_position.y)
@@ -613,7 +614,7 @@ func _seek(dt: float) -> void:
 			if gone.dot(run) <= 0.0 or pace < 8.0: continue
 			var time := gone.length() / pace
 			var g := 2.0 * (fly.y * time - to.y) / maxf(time * time, 0.001)
-			if g < 14.0 or g > 220.0: continue
+			if g < 9.0 or g > 160.0: continue
 		var line: Vector3 = q[0] - lens
 		var away := line.length_squared()
 		if away > far * 1.4 or line.dot(ray) < 0.0: continue
@@ -699,7 +700,7 @@ func _score(q: Array, was_marked := false) -> float:
 	if _leaping and state == S.AIR: # the best spot is the one the arc comes down on: ahead of him and below
 		var to: Vector3 = q[0] - global_position
 		var gone := (to * Vector3(1, 0, 1)).length()
-		want = absf(gone - _comes_down(to.y)) / 55.0 + maxf(to.y - maxf(velocity.y, 0.0) * velocity.y / 118.0 + 2.0, 0.0) * 0.06
+		want = absf(gone - _comes_down(to.y)) / 32.0 + maxf(to.y - maxf(velocity.y, 0.0) * velocity.y / 79.0 + 2.0, 0.0) * 0.06
 	return ang / 0.22 + want * (0.55 if _leaping else 0.30) - (0.12 if held else 0.0) + (1.0 if d < 9.0 and state != S.AIR else 0.0) + (1.2 if q[3] == 2 else 0.0) # where he looks decides, distance only settles a tie
 
 
@@ -766,13 +767,13 @@ func _reach(q: Array, eye: Vector3) -> bool:
 
 
 func _range() -> float:
-	return LEAP_RANGE if (_leaping and state == S.AIR) or (state == S.HOP and _arc > 0.0 and _through) else HOP_RANGE
+	return LEAP_RANGE + clampf((global_position.y - _left_y) * 0.5, 0.0, 12.0) if (_leaping and state == S.AIR) or (state == S.HOP and _arc > 0.0 and _through) else HOP_RANGE
 
 
 ## How far ahead the leap he is in passes this height on the way down.
 func _comes_down(y: float) -> float:
-	var under := velocity.y * velocity.y - 118.0 * y
-	return h.length() * maxf(velocity.y + sqrt(maxf(under, 0.0)), 0.0) / 59.0
+	var under := velocity.y * velocity.y - 79.0 * y
+	return h.length() * maxf(velocity.y + sqrt(maxf(under, 0.0)), 0.0) / 39.5
 
 
 ## The spot a press means: if the mark moved a split second ago, the player was reacting to the old one.
@@ -1193,7 +1194,7 @@ func _carry(b: Vector3) -> float:
 ## The single real jump that ends on b: [time, speed at the start], or nothing if physics or something solid says no.
 ## In the air he goes on with the speed he has: only as much steering and falling as a body could do.
 ## With something under his feet he can push off as hard as it takes.
-const STEER := 50.0
+const STEER := 37.0
 func _throw(b: Vector3, air: bool, a := global_position, slack := 1.0, sure := false) -> Array:
 	var to := b - a
 	var flat := to * Vector3(1, 0, 1)
@@ -1203,15 +1204,15 @@ func _throw(b: Vector3, air: bool, a := global_position, slack := 1.0, sure := f
 	var run := now * Vector3(1, 0, 1)
 	if air and (run.length() < 8.0 or run.dot(flat) < 0.0): return []
 	var ways := []
-	for s: float in ([1.0, 1.07, 0.93, 1.14, 0.86, 1.21, 0.79, 0.73] if air else [44.0, 38.0, 50.0, 31.0, 56.0, 24.0]):
+	for s: float in ([1.0, 1.07, 0.93, 1.14, 0.86, 1.21, 0.79, 0.73] if air else [32.0, 27.0, 36.0, 23.0, 39.0, 18.0]):
 		var time := far / (run.length() * s if air else s)
-		if time > (3.0 if sure else 2.7) or (time < 0.18 and not sure): continue
-		var start := now if air else flat / time + Vector3.UP * clampf(to.y / time + 31.0 * time, 10.0, 54.0)
+		if time > (2.4 if sure else 2.1) or (time < 0.21 and not sure): continue
+		var start := now if air else flat / time + Vector3.UP * clampf(to.y / time + 21.3 * time, 9.5, 40.0)
 		var g := 2.0 * (start.y * time - to.y) / (time * time)
 		var pull := 2.0 * (flat - start * Vector3(1, 0, 1) * time) / (time * time)
-		if g < 27.0 / slack or g > 102.0 * minf(slack, 1.2) or pull.length() > STEER * slack:
+		if g < 21.0 / slack or g > 71.0 * minf(slack, 1.2) or pull.length() > STEER * slack:
 			if not sure: continue
-		ways.append([absf(g - LEAP_GRAV) / 30.0 + pull.length() / STEER, time, start, g, pull])
+		ways.append([absf(g - LEAP_GRAV) / 20.0 + pull.length() / STEER, time, start, g, pull])
 	ways.sort_custom(func(x: Array, y: Array) -> bool: return x[0] < y[0])
 	for i in mini(ways.size(), 2 if air else 4):
 		var time: float = ways[i][1]
@@ -1425,13 +1426,14 @@ func _leap() -> void:
 	if _perch[1] == World.P.TRUNK and d.dot(_n) < 0.25: d = (d - _n * d.dot(_n) + _n * 0.25).normalized()
 	chain += 1
 	var k := mini(chain - 1, 5)
-	var up := clampf(LEAP_UP + (cam.pitch + 0.16) * 14.0, 50.0, 62.0)
+	var up := clampf(LEAP_UP + (cam.pitch + 0.16) * 16.7, 25.0, 37.0)
 	d = _clear_dir(d, up)
 	_hop_buf = 0.0; _launch_buf = 0.0; _through = false
 	var big := charge * charge * (3.0 - 2.0 * charge)
 	charge = 0.0; _held = 0.0; _holding = false # one press, one launch
-	h = d * (LEAP + 0.8 * k + 8.0 * big)
-	velocity = h + Vector3.UP * (up + 14.0 * big)
+	h = d * (LEAP + 0.95 * k) # a held E leans back: all of it goes into height, so he gets to look around
+	velocity = h + Vector3.UP * (up + 20.0 * big)
+	_left_y = global_position.y
 	_reset_air()
 	_double = false # the push came from the spot, there is no second one up in the air
 	_go(S.AIR)

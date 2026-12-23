@@ -46,10 +46,13 @@ func step(p: Vector3, look: Vector3, dt: float) -> void:
 		if _row == SIDE: _line = 2
 		return
 	if _line >= 0: # a little every tick, so it is never felt
-		if _line < SIDE - 3: _gather(_line); _line += 1; return
+		if _line < SIDE - 3:
+			for r in 2:
+				if _line < SIDE - 3: _gather(_line); _line += 1
+			return
 		_able.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0]) # corners last, they are taken first
 		_line = -1; return
-	for n in 6: # settle a few of them on the very edge
+	for n in 8: # settle a few of them on the very edge
 		if _able.is_empty():
 			found[_now] = _spots; _spots = []; _row = -1
 			return
@@ -59,13 +62,13 @@ func step(p: Vector3, look: Vector3, dt: float) -> void:
 func _choose(p: Vector3, look: Vector3) -> bool:
 	var best := 1e9
 	var c := Vector2i(floori(p.x / CELL), floori(p.z / CELL))
-	var ahead := Vector2(look.x, look.z).normalized() * 34.0 + Vector2(p.x, p.z)
+	var ahead := Vector2(look.x, look.z).normalized() * 20.0 + Vector2(p.x, p.z)
 	for x in range(-4, 5):
 		for z in range(-4, 5):
 			var k := c + Vector2i(x, z)
 			if found.has(k): continue
 			var d := ((Vector2(k) + Vector2(0.5, 0.5)) * CELL).distance_to(ahead)
-			if d < best and d < 88.0: best = d; _now = k
+			if d < best and d < 66.0: best = d; _now = k
 	if best > 1e8: return false
 	_row = 0
 	_tops.resize(SIDE * SIDE)
