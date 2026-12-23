@@ -22,7 +22,7 @@ func press(a := "hop") -> void:
 
 
 func snap() -> void:
-	if not film: return
+	if not film or DisplayServer.get_name() == "headless": return
 	await RenderingServer.frame_post_draw
 	var im := get_viewport().get_texture().get_image()
 	im.resize(640, 360); im.convert(Image.FORMAT_RGB8)
@@ -88,7 +88,7 @@ func mash(g: Callable) -> void:
 					if i % 8 == 4: Input.action_release("launch"); Input.action_release("jump")
 				await ticks(1)
 				var up: bool = p.state in [Player.S.AIR, Player.S.HOP, Player.S.DASH]
-				if up and before in [Player.S.AIR, Player.S.HOP] and p.velocity.y > was + 2.0 and not (p._leaping and p._t < 0.02): # a launch off a landing is no push in the air
+				if up and before in [Player.S.AIR, Player.S.HOP] and p.velocity.y > was + 2.0 and not (p._leaping and p._t < 0.02) and p._wall_cd < 0.15: # a launch off a landing is no push in the air
 					if p._flip > 0.4: flips += 1
 					else: pushes += 1; print("   pushed up in the air: ", Player.S.keys()[before], " to ", Player.S.keys()[p.state], " ", was, " to ", p.velocity.y, " at ", p.global_position)
 				if p._leaping and p._t < 0.02: leaps += 1; air = 0; flips = 0
@@ -103,16 +103,19 @@ func mash(g: Callable) -> void:
 		var spot: Array = main.world.perches_near(Vector3(14, 9, 40), 40.0).filter(func(q: Array) -> bool: return q[1] == 0 and q[0].y > 9.0)[0]
 		keys([]); p.place(spot[0] + Vector3(0, 0.1, 0), 0.0); main.cam.yaw = 0.0; main.cam.pitch = -0.10; main.cam.snap()
 		p._perch = spot; p._go(Player.S.PERCH); p._through = false; p.lit = false; p.chain = 0; await ticks(20)
-		Input.action_press("launch"); await ticks(hold); Input.action_release("launch")
-		var a := p.global_position; var high := 0.0; var t := 0
-		while t < 420 and (p.state == Player.S.PERCH or p._leaping): t += 1; await ticks(1); high = maxf(high, p.global_position.y - a.y)
+		Input.action_press("launch"); await ticks(1)
+		var a := p.global_position; var high := 0.0; var t := 1; var quick := 0.0
+		while t < 420 and (p.state == Player.S.PERCH or p._leaping):
+			t += 1
+			if t == hold: Input.action_release("launch")
+			await ticks(1); high = maxf(high, p.global_position.y - a.y)
 		tall.append(snappedf(high, 0.1)); far.append(snappedf(((p.global_position - a) * Vector3(1, 0, 1)).length(), 1.0))
 	check("holding E launches bigger", tall[1] > tall[0] + 2.0 and tall[2] > tall[1] + 2.0, "held 0.03, 0.42 and 0.92 s: %s m high, %s m far" % [tall, far])
 
 
 func flow_check(label: String) -> void:
 	check(label + ", marks", on_ground == 0 and hidden <= marks * 0.02, "%d marks, %d on the ground, %d out of sight" % [marks, on_ground, hidden])
-	check(label + ", smooth", sharpest < 6.0 and fastest < 55.0, "fastest %.0f m/s, most sudden change %.1f m/s (%s), brushed something %d times, something in reach %d%% of the leap" % [fastest, sharpest, sharp_at, bumps, 100 * air_ok / maxi(air_n, 1)])
+	check(label + ", smooth", sharpest < 1.6 and fastest < 85.0, "fastest %.0f m/s, most sudden change %.1f m/s (%s), brushed something %d times, something in reach %d%% of the leap" % [fastest, sharpest, sharp_at, bumps, 100 * air_ok / maxi(air_n, 1)])
 
 
 func check(n: String, ok: bool, info: String) -> void:

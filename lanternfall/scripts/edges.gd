@@ -54,7 +54,7 @@ func step(p: Vector3, look: Vector3, dt: float) -> void:
 func _choose(p: Vector3, look: Vector3) -> bool:
 	var best := 1e9
 	var c := Vector2i(floori(p.x / CELL), floori(p.z / CELL))
-	var ahead := Vector2(look.x, look.z).normalized() * 14.0 + Vector2(p.x, p.z)
+	var ahead := Vector2(look.x, look.z).normalized() * 24.0 + Vector2(p.x, p.z)
 	for x in range(-3, 4):
 		for z in range(-3, 4):
 			var k := c + Vector2i(x, z)
