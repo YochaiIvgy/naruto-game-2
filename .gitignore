@@ -1,0 +1,13 @@
+# caches Godot makes again by itself
+lanternfall/.godot/
+# the engine program, saves, logs and old backups; only the tools are kept
+engine/*
+!engine/scripts/
+!engine/*.sh
+!engine/*.py
+!engine/*.awk
+engine/backup_*
+# test pictures and the folders that are only for reference
+test_shots/
+Storm-Prototype-Build-main/
+Windstep-Animations/

@@ -1,0 +1,3 @@
+Textures in assets/tex (except leaves.png) and models in assets/props: Poly Haven, https://polyhaven.com (CC0, public domain).
+assets/tex/leaves.png: painted for Lanternfall by engine/scripts/leaves.py.
+assets/standin.glb: temporary stand-in body. Labelled "Grab3D Ninja CC0" in the older Windstep project; licence not confirmed at the source.

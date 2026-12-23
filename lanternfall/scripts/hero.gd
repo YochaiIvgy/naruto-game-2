@@ -1,0 +1,279 @@
+class_name Hero
+extends Rig
+## Native Storm clips for locomotion, Rig poses for traversal and the original hero.
+const Roster := preload("res://scripts/roster.gd")
+const BONES := {
+	"Hips": "pelvis", "Spine02": "spine", "Spine": "spine1", "neck": "neck", "Head": "head",
+	"LeftArm": "l upperarm", "LeftForeArm": "l forearm", "LeftHand": "l hand",
+	"RightArm": "r upperarm", "RightForeArm": "r forearm", "RightHand": "r hand",
+	"LeftUpLeg": "l thigh", "LeftLeg": "l calf", "LeftFoot": "l foot",
+	"RightUpLeg": "r thigh", "RightLeg": "r calf", "RightFoot": "r foot"}
+const OP_BONES := {
+	"Hips": "OP_Hips", "Spine02": "OP_Spine", "Spine": "OP_Chest", "neck": "OP_Neck", "Head": "OP_Head",
+	"LeftArm": "OP_L_Arm", "LeftForeArm": "OP_L_Fore", "LeftHand": "OP_L_Hand",
+	"RightArm": "OP_R_Arm", "RightForeArm": "OP_R_Fore", "RightHand": "OP_R_Hand",
+	"LeftUpLeg": "OP_L_Thigh", "LeftLeg": "OP_L_Calf", "LeftFoot": "OP_L_Foot",
+	"RightUpLeg": "OP_R_Thigh", "RightLeg": "OP_R_Calf", "RightFoot": "OP_R_Foot"}
+var code := "2nrt"
+var imported: bool:
+	get: return code != "original"
+var op: bool:
+	get: return code.begins_with("op_")
+var _scale := 1.0
+var _space := Basis.IDENTITY
+var _axis := Quaternion.IDENTITY
+var _hips_rest: Vector3
+var _aliases := {}
+var _clips: AnimationPlayer
+var _last_clip := ""
+var _tip := Quaternion.IDENTITY
+var _model: Node3D
+const Loose := preload("res://scripts/loose.gd")
+var loose: Loose
+
+
+const MAP := {
+	"Hips": ["hips", ""], "Spine02": ["spine", ""], "Spine01": ["mid", ""], "Spine": ["chest", ""], "neck": ["neck", ""], "Head": ["head", ""],
+	"LeftArm": ["armL", "LeftForeArm"], "LeftForeArm": ["foreL", "LeftHand"], "LeftHand": ["handL", "="],
+	"RightArm": ["armR", "RightForeArm"], "RightForeArm": ["foreR", "RightHand"], "RightHand": ["handR", "="],
+	"LeftUpLeg": ["legL", "LeftLeg"], "LeftLeg": ["shinL", "LeftFoot"], "LeftFoot": ["footL", ""],
+	"RightUpLeg": ["legR", "RightLeg"], "RightLeg": ["shinR", "RightFoot"], "RightFoot": ["footR", ""]}
+const GROUNDED := ["nut0"]
+const FLIP := Quaternion(0, 1, 0, 0) # the model faces +Z, the game faces -Z
+
+var skel: Skeleton3D
+var _fix := {}      # bone index -> rotation from its rest direction to straight down
+var _rest := []
+var _hips := 0
+
+
+func _bone(key: String) -> int:
+	if op: return skel.find_bone(OP_BONES[key])
+	return skel.find_bone(code + "00t0 " + BONES[key] if imported else key)
+
+
+func _build() -> void:
+	var model: Node3D = load(Roster.model_path(code)).instantiate()
+	_model = model
+	model.rotation.y = PI
+	model.position.z = -0.034
+	add_child(model)
+	skel = model.find_children("*", "Skeleton3D", true, false)[0]
+	for mi: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		mi.extra_cull_margin = 3.0
+		# These are detached skill props and the Eight-Tails transformation.
+		if op and ("weapon" in mi.name.to_lower() or mi.name == "zhenguan"): mi.hide()
+		if code == "2klb" and mi.name.begins_with("2hcb"): mi.hide()
+	for i in skel.get_bone_count(): _rest.append(skel.get_bone_global_rest(i).basis.orthonormalized().get_rotation_quaternion())
+	if imported:
+		for key: String in BONES: _aliases[_bone(key)] = key
+		if not op: _prepare_clips()
+		else:
+			_space = skel.get_parent().basis
+			_axis = _space.orthonormalized().get_rotation_quaternion()
+			_scale = 0.73 if code == "op_chopper" else 1.46
+			model.scale = Vector3.ONE * _scale
+	_hips = _bone("Hips")
+	_hips_rest = skel.get_bone_rest(_hips).origin
+	var at := func(n: String) -> Vector3:
+		var index := _bone(n)
+		if index < 0: return Vector3.ZERO
+		return _space * skel.get_bone_global_rest(index).origin * (_scale if imported else 0.01)
+	HIP_Y = at.call("Hips").y
+	THIGH = at.call("LeftUpLeg").distance_to(at.call("LeftLeg"))
+	SHIN = at.call("LeftLeg").distance_to(at.call("LeftFoot"))
+	FOOT = at.call("LeftFoot").y - 0.015
+	LEG_DROP = at.call("Hips").y - at.call("LeftUpLeg").y
+	if op and (_bone("LeftUpLeg") < 0 or HIP_Y < 0.35):
+		HIP_Y = 0.8
+		THIGH = 0.36
+		SHIN = 0.36
+		FOOT = 0.08
+		LEG_DROP = 0.0
+	for b: String in MAP:
+		if imported and not BONES.has(b): continue
+		var to: String = MAP[b][1]
+		if to == "": continue
+		var i := _bone(b)
+		if i < 0: continue
+		if to == "=": _fix[i] = _fix.get(skel.get_bone_parent(i), Quaternion.IDENTITY)
+		elif _bone(to) < 0: continue
+		else: _fix[i] = Quaternion((at.call(to) - at.call(b)).normalized(), Vector3.DOWN)
+	# driver joints with this model's proportions
+	pivot = Node3D.new()
+	pivot.position.y = HIP_Y
+	add_child(pivot)
+	var hips := _joint("hips", pivot, Vector3.ZERO)
+	var spine := _joint("spine", hips, Vector3(0, at.call("Spine02").y - HIP_Y, 0))
+	var chest := _joint("chest", spine, Vector3(0, at.call("Spine").y - at.call("Spine02").y, 0))
+	var neck := _joint("neck", chest, Vector3(0, at.call("neck").y - at.call("Spine").y, 0))
+	_joint("head", neck, Vector3(0, at.call("Head").y - at.call("neck").y, 0))
+	for s: float in [-1.0, 1.0]:
+		var n := "R" if s > 0 else "L"
+		var f := "Right" if s > 0 else "Left"
+		var arm := _joint("arm" + n, chest, Vector3(s * absf(at.call(f + "Arm").x), at.call(f + "Arm").y - at.call("Spine").y, 0.03))
+		var fore := _joint("fore" + n, arm, Vector3(0, -at.call(f + "Arm").distance_to(at.call(f + "ForeArm")), 0))
+		_joint("hand" + n, fore, Vector3(0, -at.call(f + "ForeArm").distance_to(at.call(f + "Hand")), 0))
+		var leg := _joint("leg" + n, hips, Vector3(s * 0.108, -LEG_DROP, 0))
+		var shin := _joint("shin" + n, leg, Vector3(0, -THIGH, 0))
+		_joint("foot" + n, shin, Vector3(0, -SHIN, 0))
+	extra = imported
+	_gear()
+	loose = Loose.new(skel, _bone("Head"), _bone("neck"), _bone("Hips"))
+
+
+func _gear() -> void:
+	var red := Color("a83a26")
+	if imported: return
+	_cloth = ImmediateMesh.new()
+	var cm := MeshInstance3D.new()
+	cm.mesh = _cloth
+	cm.top_level = true
+	cm.material_override = _plain()
+	cm.extra_cull_margin = 5.0
+	add_child(cm)
+	for d: Array in [[-0.05, 11, 0.085, 1.7], [0.045, 9, 0.080, 1.5]]:
+		var pts := []
+		for i in int(d[1]): pts.append(Vector3(0, 100, 0))
+		_strands.append({"joint": "chest", "at": Vector3(d[0], 0.07, 0.115), "p": pts, "o": pts.duplicate(), "len": 0.085, "w": d[2], "col": red, "loose": d[3], "fresh": true})
+
+
+func animate(dt: float) -> void:
+	loose.begin()
+	_animate_body(dt)
+	loose.step(dt)
+
+
+func _animate_body(dt: float) -> void:
+	super.animate(dt)
+	if _clips:
+		var clip := _motion()
+		if clip != "" and _clips.has_animation("movement/" + clip):
+			_play_motion(clip, dt)
+			return
+		if _last_clip != "":
+			_clips.stop()
+			skel.reset_bone_poses()
+			_tip = Quaternion.IDENTITY
+			_model.quaternion = Quaternion(Vector3.UP, PI)
+			_model.position = Vector3(0, 0, -0.034)
+			_last_clip = ""
+	var inv := global_basis.get_rotation_quaternion().inverse()
+	var done := []
+	done.resize(skel.get_bone_count())
+	var mid: Quaternion = (j["spine"].global_basis.get_rotation_quaternion()).slerp(j["chest"].global_basis.get_rotation_quaternion(), 0.5)
+	for i in skel.get_bone_count():
+		var par := skel.get_bone_parent(i)
+		var pg: Quaternion = done[par] if par >= 0 else Quaternion.IDENTITY
+		var n: String = _aliases.get(i, "") if imported else skel.get_bone_name(i)
+		if MAP.has(n):
+			var k: String = MAP[n][0]
+			var w: Quaternion = mid if k == "mid" else j[k].global_basis.get_rotation_quaternion()
+			var d: Quaternion = FLIP.inverse() * (inv * w) * FLIP
+			var delta: Quaternion = d * _fix.get(i, Quaternion.IDENTITY)
+			var g: Quaternion = (_axis.inverse() * delta * _axis * _rest[i]).normalized()
+			done[i] = g
+			skel.set_bone_pose_rotation(i, (pg.inverse() * g).normalized())
+		else:
+			done[i] = pg * skel.get_bone_rest(i).basis.orthonormalized().get_rotation_quaternion()
+	if imported:
+		var offset := _space.inverse() * (FLIP * (pivot.position - Vector3.UP * HIP_Y)) / _scale
+		var parent := skel.get_bone_parent(_hips)
+		if parent >= 0: offset = skel.get_bone_global_rest(parent).basis.inverse() * offset
+		skel.set_bone_pose_position(_hips, _hips_rest + offset)
+	else:
+		var p := pivot.position * 100.0
+		skel.set_bone_pose_position(_hips, Vector3(-p.x, p.y, -p.z + 2.225))
+
+
+func _prepare_clips() -> void:
+	var source := _model
+	var bank := code
+	if code == "9ind":
+		bank = "2ssk"
+		source = load(Roster.model_path(bank)).instantiate()
+	_clips = AnimationPlayer.new()
+	_model.add_child(_clips)
+	var players := source.find_children("*", "AnimationPlayer", true, false)
+	var original: AnimationPlayer = players[0]
+	var prefix := bank + ("awa" if code in ["2ssv", "2nrv"] else "")
+	_clips.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	# Separate library so the source assets stay untouched for other actors.
+	var library := AnimationLibrary.new()
+	for suffix: String in ["nut0", "run1", "jmp0", "jmp1", "lan0", "dsh0s", "dsh0l"]:
+		var key := prefix + suffix
+		if not original.has_animation(key): key = prefix + "_c" + suffix
+		if not original.has_animation(key): continue
+		var clip: Animation = original.get_animation(key).duplicate()
+		for i in range(clip.get_track_count() - 1, -1, -1):
+			var bone := clip.track_get_path(i).get_concatenated_subnames()
+			if code != bank:
+				bone = String(bone).replace(bank, code)
+				if skel.find_bone(bone) < 0:
+					clip.remove_track(i)
+					continue
+				clip.track_set_path(i, NodePath(str(_model.get_path_to(skel)) + ":" + bone))
+			if String(bone) in [code + "00t0", code + "00t0 trall"] and clip.track_get_type(i) in [Animation.TYPE_POSITION_3D, Animation.TYPE_SCALE_3D]:
+				# On the spot the body sways over planted feet, so that stays. Clips that travel are held still instead.
+				if clip.track_get_type(i) == Animation.TYPE_POSITION_3D and suffix in GROUNDED: continue
+				if clip.track_get_type(i) == Animation.TYPE_SCALE_3D: clip.remove_track(i); continue
+				var still := skel.get_bone_rest(skel.find_bone(bone)).origin
+				for k in clip.track_get_key_count(i): clip.track_set_key_value(i, k, still)
+		if suffix not in ["jmp0", "lan0", "dsh0s"]: clip.loop_mode = Animation.LOOP_LINEAR
+		library.add_animation(suffix, clip)
+	if source != _model: source.free()
+	_clips.add_animation_library("movement", library)
+
+
+func _motion() -> String:
+	match state:
+		"climb", "wallrun": return "run1" # the normal run, leaned onto the wall
+		"idle", "move":
+			if _land > 0.0 and speed < 3.0: return "lan0"
+			return "run1" if state == "move" else "nut0"
+		"jump": return "jmp0" if state_t < 0.65 else "jmp1"
+		"fall": return "jmp1"
+		"dash": return "dsh0s" if state_t <= 0.075 else "dsh0l"
+	return ""
+
+
+func _play_motion(clip: String, dt: float) -> void:
+	if clip != _last_clip:
+		if _last_clip == "": skel.reset_bone_poses()
+		_clips.play("movement/" + clip, 0.0 if _last_clip == "" else (0.018 if state == "dash" else 0.08))
+		_last_clip = clip
+	var rate := 1.0
+	if clip == "dsh0s": rate = _clips.current_animation_length / 0.075
+	if clip == "dsh0l": rate = _clips.current_animation_length / 0.115
+	if clip == "run1": rate = clampf(speed / 8.0, 0.55, 1.6)
+	if clip == "lan0": rate = 0.43 / lerpf(0.16, 0.42, impact)
+	_clips.advance(dt * rate)
+	# Removing Storm root travel also removes crouch height. Restore sole contact.
+	var lift := 0.0
+	if clip in ["nut0", "run1", "lan0"]:
+		lift = INF
+		for side_name: String in ["l", "r"]:
+			var prefix := code + "00t0 " + side_name
+			lift = minf(lift, skel.get_bone_global_pose(skel.find_bone(prefix + " toe0")).origin.y - 0.04)
+			lift = minf(lift, skel.get_bone_global_pose(skel.find_bone(prefix + " foot")).origin.y - 0.105)
+		if clip == "run1": lift = minf(lift, 0.13)
+	_lean(dt, -lift)
+
+
+## Tips the whole body onto the wall, so the run itself stays the same one.
+func _lean(dt: float, up: float) -> void:
+	var goal := Quaternion.IDENTITY
+	if state == "wallrun": goal = Quaternion(Vector3.BACK, deg_to_rad(34.0 * side))
+	elif state == "climb": goal = Quaternion(Vector3.RIGHT, deg_to_rad(62.0))
+	_tip = _tip.slerp(goal, 1.0 - exp(-dt * 20.0))
+	var hip := Vector3.UP * HIP_Y
+	_model.quaternion = _tip * Quaternion(Vector3.UP, PI)
+	_model.position = hip + _tip * (Vector3(0, up, -0.034) - hip) + Vector3(0, 0, 0.24) * _tip.x
+
+
+func socket(key: String) -> Vector3:
+	if not imported: return j[key].global_position
+	var limb := "Right" if key.ends_with("R") else "Left"
+	limb += "Hand" if key.begins_with("hand") else "Foot"
+	if _bone(limb) < 0: return j[key].global_position
+	return skel.to_global(skel.get_bone_global_pose(_bone(limb)).origin)
