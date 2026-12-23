@@ -32,7 +32,8 @@ var hero: Node3D
 var skel: Skeleton3D
 var _bones: Array[int] = []
 var _mean: Array[Quaternion] = [] # his wide stance, averaged over the whole clip
-var _alone: Array[int] = []    # bones his stance never turns: what was put on them last frame has to go again
+var _saved: Array[Quaternion] = [] # how the bones were before anything here touched them this frame
+var _saved_at := {}
 var _movers := {}              # the bones his stance also shifts -> [the middle of it, where they belong at ease]
 var _finger: Array[bool] = []
 var _idle := []                # the standing clip: the rotation of every bone, picture by picture
@@ -60,14 +61,6 @@ func _init(h: Node3D) -> void:
 			if k == 0: sum.append(q)
 			else: sum[i] = sum[i] + (q if sum[i].dot(q) > 0.0 else -q)
 	for q in sum: _mean.append(q.normalized())
-	for b: int in _movers: # his stance may leave one of them alone, then nobody puts it back for us
-		var moves := false; var clip := clips.get_animation("movement/nut0"); var name := skel.get_bone_name(b)
-		for i in clip.get_track_count(): moves = moves or clip.track_get_type(i) == Animation.TYPE_POSITION_3D and clip.track_get_path(i).get_concatenated_subnames() == name
-		_movers[b].append(moves)
-	var turned := {}
-	var stance := clips.get_animation("movement/nut0")
-	for i in stance.get_track_count(): if stance.track_get_type(i) == Animation.TYPE_ROTATION_3D: turned[String(stance.track_get_path(i).get_concatenated_subnames())] = true
-	for i in _bones.size(): if not turned.has(skel.get_bone_name(_bones[i])): _alone.append(i)
 	clips.stop(); skel.reset_bone_poses()
 	for b in _bones:
 		var up := skel.get_bone_parent(b); var on := false
@@ -87,6 +80,21 @@ func _init(h: Node3D) -> void:
 	for n: String in _leg: _spot[n].y = high + 0.012; _reach(n, _spot[n]) # knees never quite straight
 	_floor = _ground()
 	skel.reset_bone_poses()
+
+
+func _keep() -> void:
+	if not _saved.is_empty(): return
+	for b in _bones: _saved.append(skel.get_bone_pose_rotation(b))
+	for b: int in _movers: _saved_at[b] = skel.get_bone_pose_position(b)
+
+
+## Before anything else moves him: takes everything off again that was put on here. No clip sets every bone, so whatever
+## stayed on one of them would bend the next run or jump.
+func undo() -> void:
+	if _saved.is_empty(): return
+	for i in _bones.size(): skel.set_bone_pose_rotation(_bones[i], _saved[i])
+	for b: int in _saved_at: skel.set_bone_pose_position(b, _saved_at[b])
+	_saved = []; _saved_at = {}
 
 
 func _load_idle() -> void:
@@ -150,8 +158,7 @@ func _ground() -> float:
 ## with the other foot, and he is standing. u: 0 the wide stance, 1 standing.
 func stand(dt: float, u: float) -> void:
 	_clock = fmod(_clock + dt * 0.85, _length)
-	for m: int in _movers: if not _movers[m][2]: skel.set_bone_pose_position(m, _movers[m][0])
-	if u < 1.0: for i in _alone: skel.set_bone_pose_rotation(_bones[i], _mean[i])
+	_keep()
 	var at := _clock / _length * _idle.size()
 	var a: Array[Quaternion] = _idle[int(at) % _idle.size()]; var b: Array[Quaternion] = _idle[(int(at) + 1) % _idle.size()]
 	var sway: Vector3 = _sway[int(at) % _idle.size()].lerp(_sway[(int(at) + 1) % _idle.size()], fmod(at, 1.0))
@@ -226,6 +233,7 @@ func _reach(n: String, to: Vector3, tip := 0.0) -> void:
 
 ## much: how far this has taken over. wind: still on the clone's hands, only his arms.
 func soar(dt: float, vy: float, wind: bool, much: float) -> void:
+	_keep()
 	var goal := {}
 	if wind: goal = SOAR[0][1].duplicate(); goal.merge(WIND, true)
 	else:

@@ -178,6 +178,7 @@ func land(strength: float) -> void:
 func animate(dt: float) -> void:
 	loose.begin()
 	vary.undo()
+	if poses: poses.undo()
 	if state == "wallstand": calm = 1.0
 	elif state == "idle" and state_t > CALM_AFTER and _land <= 0.0 and brace < 0.01 and lift_w < 0.01: calm = minf(1.0, calm + dt / 1.15)
 	else: calm = 0.0
