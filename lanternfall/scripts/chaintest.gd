@@ -121,7 +121,7 @@ func mash(g: Callable) -> void:
 func flow_check(label: String) -> void:
 	check(label + ", marks", on_ground == 0 and hidden <= marks * 0.02, "%d marks, %d on the ground, %d out of sight" % [marks, on_ground, hidden])
 	print("   looking for spots in a leap: %.2f ms a tick, %.1f at worst, over 6 ms %d of %d times" % [seek_sum / 1000.0 / maxi(seek_n, 1), seek_top / 1000.0, seek_slow, seek_n])
-	check(label + ", smooth", sharpest < 1.6 and fastest < 95.0, "fastest %.0f m/s, most sudden change %.1f m/s (%s), brushed something %d times, something in reach %d%% of the leap" % [fastest, sharpest, sharp_at, bumps, 100 * air_ok / maxi(air_n, 1)])
+	check(label + ", smooth", sharpest < 1.6 and fastest < 110.0, "fastest %.0f m/s, most sudden change %.1f m/s (%s), brushed something %d times, something in reach %d%% of the leap" % [fastest, sharpest, sharp_at, bumps, 100 * air_ok / maxi(air_n, 1)])
 
 
 func check(n: String, ok: bool, info: String) -> void:
@@ -280,6 +280,7 @@ func _ready() -> void:
 		done(); return
 	if args.has("--c"):
 		if args.has("--off"): await hop_offs(g); done(); return
+		if args.has("--free"): await breaking(g); done(); return
 		if args.has("--edging"): await edging(g); done(); return
 		if args.has("--aiming"): await aiming(); done(); return
 		if args.has("--houses"): await houses(); done(); return
@@ -394,6 +395,44 @@ func zips(label: String, start: Vector3, goal: Vector3, early: bool) -> void:
 
 
 ## Q, then Space off the spot, then Q again: he has to push off something, never be yanked out of the air.
+func breaking(g: Callable) -> void:
+	var tried := 0; var stuck := 0; var slow := 0; var inside := 0; var again := 0; var late := 0; var jerk := 0.0
+	var ran := 0; var stood := 0; var worst := 99.0
+	for s: Vector3 in [Vector3(14, 3.4, 84), g.call(-190, 40), Vector3(-53, 3.4, 80), g.call(-300, 60)]:
+		for wait: int in [3, 8, 16, 26, 40]:
+			for part in 2: # Space on the way, Shift on the spot
+				keys([]); p.place(s, 0.0); p.chain = 0; p.lit = false; p._perch = []; p.target = []
+				main.cam.yaw = (0.0 if s.x > -100 else PI * 0.5) + wait * 0.03; main.cam.pitch = 0.02; main.cam.snap(); await ticks(30)
+				await press()
+				if part == 0:
+					await ticks(wait)
+					if p.state not in [Player.S.HOP, Player.S.KICK]: late += 1; continue
+					var was := p.global_position; var from := was
+					Input.action_press("jump"); await ticks(1); await ticks(1); Input.action_release("jump")
+					tried += 1
+					was = p.global_position # from here on he flies by himself
+					if p.state != Player.S.AIR or p._perch or p._via or p._route: stuck += 1; print("   not free: ", Player.S.keys()[p.state])
+					for i in 24: jerk = maxf(jerk, p.global_position.distance_to(was)); was = p.global_position; await ticks(1)
+					if p.state in [Player.S.HOP, Player.S.KICK, Player.S.PERCH]: stuck += 1
+					if p.global_position.distance_to(from) < 1.0: slow += 1; print("   hardly moved from ", from, " state ", Player.S.keys()[p.state])
+					if p.test_move(p.global_transform, Vector3.ZERO) and p.test_move(p.global_transform, Vector3.UP * 0.5) and p.test_move(p.global_transform, Vector3.FORWARD * 0.5): inside += 1; print("   inside something at ", p.global_position)
+					Input.action_press("hop"); await ticks(3); Input.action_release("hop") # and Q goes again
+					again += int(p.state in [Player.S.HOP, Player.S.KICK])
+				else:
+					while p.state in [Player.S.HOP, Player.S.KICK]: await ticks(1)
+					await ticks(wait)
+					if p.state != Player.S.PERCH: continue
+					var from := p.global_position
+					keys(["sprint", "fwd"]); await ticks(30)
+					ran += 1
+					var gone := ((p.global_position - from) * Vector3(1, 0, 1)).length()
+					worst = minf(worst, gone)
+					if p.state == Player.S.PERCH or gone < 1.0: stood += 1; print("   still there: ", Player.S.keys()[p.state], " ", gone, " m, from ", from)
+	keys([])
+	check("Space breaks a zigzag", tried > 6 and stuck == 0 and slow == 0 and inside == 0 and jerk < 0.6, "%d tries (%d were over already), stuck %d, hardly moved %d, inside something %d, biggest step %.2f m, Q went again %d" % [tried, late, stuck, slow, inside, jerk, again])
+	check("Shift leaves the spot", ran > 12 and stood == 0, "%d tries, still there %d, at least %.1f m in a quarter second" % [ran, stood, worst])
+
+
 func hop_offs(g: Callable) -> void:
 	var bad := 0; var tried := 0; var step := 0.0; var fast_t := 9.0
 	for s: Vector3 in [Vector3(14, 3.4, 84), g.call(-190, 40), Vector3(-53, 3.4, 80)]:

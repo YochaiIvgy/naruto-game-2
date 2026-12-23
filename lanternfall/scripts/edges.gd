@@ -31,6 +31,7 @@ func near(p: Vector3, reach: float) -> Array:
 	return out
 
 
+var _line := -1
 func step(p: Vector3, look: Vector3, dt: float) -> void:
 	if _row < 0:
 		_rest -= dt
@@ -42,9 +43,13 @@ func step(p: Vector3, look: Vector3, dt: float) -> void:
 			var from := Vector2(_now) * CELL
 			for i in SIDE: _tops[_row * SIDE + i] = _column(from.x + (i - 2) * GRID, from.y + (_row - 2) * GRID)
 			_row += 1
-		if _row == SIDE: _gather()
+		if _row == SIDE: _line = 2
 		return
-	for n in 9: # settle a few of them on the very edge
+	if _line >= 0: # a little every tick, so it is never felt
+		if _line < SIDE - 3: _gather(_line); _line += 1; return
+		_able.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0]) # corners last, they are taken first
+		_line = -1; return
+	for n in 6: # settle a few of them on the very edge
 		if _able.is_empty():
 			found[_now] = _spots; _spots = []; _row = -1
 			return
@@ -91,9 +96,9 @@ func _by(at: int, y: float, slack: float) -> float:
 	return best
 
 
-func _gather() -> void:
+func _gather(j: int) -> void:
 	var from := Vector2(_now) * CELL
-	for j in range(2, SIDE - 3):
+	for only in 1:
 		for i in range(2, SIDE - 3):
 			var at := j * SIDE + i
 			var x := from.x + (i - 2) * GRID; var z := from.y + (j - 2) * GRID
@@ -114,7 +119,6 @@ func _gather() -> void:
 					var by := (d.y * SIDE + d.x) * 2
 					var a := _by(at + by, y, 6.0); var b := _by(at - by, y, 6.0)
 					if a > -900.0 and b > -900.0 and y - a > 0.6 and y - b > 0.6: _able.append([0, Vector3(x, y, z), out, ground, Vector2(d).normalized()]); break
-	_able.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0]) # corners last, they are taken first
 
 
 func _under(x: float, z: float, y: float, up: float, down: float) -> Dictionary:
